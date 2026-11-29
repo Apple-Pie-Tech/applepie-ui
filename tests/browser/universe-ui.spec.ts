@@ -71,7 +71,7 @@ test.describe('root shell static-web safety', () => {
     await expect(page).toHaveURL(/\/universe$/);
     await expect(page.getByRole('tab', { name: 'Universe' })).toBeVisible();
     await expect(page.getByRole('tab', { name: 'Record' })).toBeVisible();
-    await expect(page.getByText('Loading live universe…')).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByText('Loading your universe…')).toHaveCount(0, { timeout: 10_000 });
     await expect(page.getByText('Tap a glow to enter a topic')).toBeVisible();
 
     await finalizeDiagnostics({ failOnDiagnostics: true });
@@ -203,8 +203,8 @@ test.describe('non-microphone universe verification', () => {
       universeResponse: LIVE_UNIVERSE_RESPONSE,
     });
 
-    await expect(page.getByText('Loading live universe…')).toHaveCount(0, { timeout: 10_000 });
-    await expect(page.getByText('Mocked outage. Showing preview map.')).toHaveCount(0);
+    await expect(page.getByText('Loading your universe…')).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByText(/Couldn’t load your universe/)).toHaveCount(0);
     await expect(page.getByText('Tap a glow to enter a topic')).toBeVisible();
 
     await page.getByLabel('Search memories').click();
@@ -226,19 +226,19 @@ test.describe('non-microphone universe verification', () => {
     await finalizeDiagnostics({ failOnDiagnostics: true });
   });
 
-  test('provision outage /universe route shows the preview universe when live /universe data fails', async ({ page }, testInfo) => {
+  test('provision outage /universe route shows an explicit error, not the sample map, when live /universe data fails', async ({ page }, testInfo) => {
     const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
     await mockProvisionApi(page, {
       initialPodcasts: [],
       universeError: { detail: 'Mocked outage' },
     });
 
-    await page.goto('/universe');
+    await primeSignedInSession(page, '/universe');
 
-    await expect(page.getByText('Loading live universe…')).toBeVisible();
-    await expect(page.getByText('Mocked outage. Showing preview map.')).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('Mom', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('76 stories')).toBeVisible();
+    await expect(page.getByText('Loading your universe…')).toBeVisible();
+    await expect(page.getByText('Couldn’t load your universe. Mocked outage.')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Sample data', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('76 stories')).toHaveCount(0);
 
     await finalizeDiagnostics({
       allowedDiagnostics: [OUTAGE_503_PATTERN],
@@ -258,10 +258,10 @@ test.describe('non-microphone universe verification', () => {
       await route.abort('failed');
     }));
 
-    await page.goto('/universe');
+    await primeSignedInSession(page, '/universe');
 
-    await expect(page.getByText('Loading live universe…')).toBeVisible();
-    await expect(page.getByText(/Provision API is unreachable from this browser\..*Showing preview map\./)).toBeVisible({
+    await expect(page.getByText('Loading your universe…')).toBeVisible();
+    await expect(page.getByText(/Couldn’t load your universe\. Provision API is unreachable from this browser\./)).toBeVisible({
       timeout: 10_000,
     });
     await expect(
@@ -304,7 +304,7 @@ test.describe('universe interaction parity', () => {
 
     await page.goto('/universe');
 
-    await expect(page.getByText('Loading live universe…')).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByText('Loading your universe…')).toHaveCount(0, { timeout: 10_000 });
     await page.getByLabel('Search memories').click();
     await page.getByPlaceholder('Search places, people, feelings').fill('Mom');
     await page.getByRole('button', { name: 'Open topic Mom from search' }).click();
@@ -330,7 +330,7 @@ test.describe('universe interaction parity', () => {
       universeResponse: LIVE_UNIVERSE_RESPONSE,
     });
 
-    await expect(page.getByText('Loading live universe…')).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByText('Loading your universe…')).toHaveCount(0, { timeout: 10_000 });
     await page.getByLabel('Search memories').click();
     await page.getByPlaceholder('Search places, people, feelings').fill('Mom');
     await page.getByRole('button', { name: 'Open topic Mom from search' }).click();
@@ -356,7 +356,7 @@ test.describe('universe interaction parity', () => {
       universeResponse: LIVE_UNIVERSE_RESPONSE,
     });
 
-    await expect(page.getByText('Loading live universe…')).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByText('Loading your universe…')).toHaveCount(0, { timeout: 10_000 });
     await page.getByLabel('Search memories').click();
     await page.getByPlaceholder('Search places, people, feelings').fill('Mom');
     await page.getByRole('button', { name: 'Open topic Mom from search' }).click();
@@ -387,7 +387,7 @@ test.describe('universe layout viewport parity', () => {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await page.goto('/universe');
 
-      await expect(page.getByText('Loading live universe…')).toHaveCount(0, { timeout: 10_000 });
+      await expect(page.getByText('Loading your universe…')).toHaveCount(0, { timeout: 10_000 });
       await page.getByLabel('Search memories').click();
       await page.getByPlaceholder('Search places, people, feelings').fill('Mom');
       await page.getByRole('button', { name: 'Open topic Mom from search' }).click();
@@ -417,6 +417,13 @@ test.describe('universe layout viewport parity', () => {
       initialPodcasts: [],
       universeResponse: LIVE_UNIVERSE_RESPONSE,
     });
+    // Signed in, so the map actually loads: a signed-out visitor makes no
+    // /universe request to wait for. Settled before the loop navigates again.
+    const primedUniverseResponse = page.waitForResponse(
+      (response) => response.request().method() === 'GET' && /\/universe(?:\?|$)/.test(response.url()),
+    );
+    await primeSignedInSession(page, '/record');
+    await primedUniverseResponse;
 
     for (const viewport of [DESKTOP_VIEWPORT, SHORT_MOBILE_VIEWPORT]) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
@@ -679,7 +686,7 @@ test.describe('browser-safe record route parity', () => {
 
     await page.goto('/universe');
 
-    await expect(page.getByText('Loading live universe…')).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByText('Loading your universe…')).toHaveCount(0, { timeout: 10_000 });
     await page.getByLabel('Search memories').click();
     await page.getByPlaceholder('Search places, people, feelings').fill('Mom');
     await page.getByRole('button', { name: 'Open topic Mom from search' }).click();
@@ -695,8 +702,14 @@ test.describe('browser-safe record route parity', () => {
 
     await primeSignedInSession(page, returnTo, { entitled: true });
 
+    // The topic was picked on the sample map, whose ids are not the user's, so
+    // sign-in lands on the user's own map and the topic is reopened there.
     await expect(page).toHaveURL(/\/universe$/);
-    await expect(page.getByText('Podcast episode')).toBeVisible();
+    await expect(page.getByText('Sample data', { exact: true })).toHaveCount(0);
+    await page.getByLabel('Search memories').click();
+    await page.getByPlaceholder('Search places, people, feelings').fill('Mom');
+    await page.getByRole('button', { name: 'Open topic Mom from search' }).click();
+    await page.getByText('Generate something').click();
     await clickGenerationAction(page, 'Podcast episode');
 
     await expect(page.getByText('Submitting your podcast job…')).toBeVisible();
@@ -972,7 +985,7 @@ async function expectUniverseRoute(page: Page) {
   await expect(recordTab).toBeVisible();
   await expect(universeTab).toHaveAttribute('aria-selected', 'true');
   await expect(recordTab).toHaveAttribute('aria-selected', 'false');
-  await expect(page.getByText('Loading live universe…')).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByText('Loading your universe…')).toHaveCount(0, { timeout: 10_000 });
   await expect(page.getByText('Tap a glow to enter a topic')).toBeVisible();
   await expect(page.getByLabel('Search memories')).toBeVisible();
 }
@@ -987,7 +1000,7 @@ async function expectRecordRoute(page: Page) {
   await expect(universeTab).toHaveAttribute('aria-selected', 'false');
   await expect(recordTab).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByLabel('Start recording')).toBeVisible();
-  await expect(page.getByText('Loading live universe…')).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByText('Loading your universe…')).toHaveCount(0, { timeout: 10_000 });
   await page.waitForLoadState('networkidle');
   await expect(page.getByLabel('Search memories')).toBeHidden();
 }

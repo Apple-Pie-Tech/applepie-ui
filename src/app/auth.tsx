@@ -289,6 +289,10 @@ function getDescription(reason: AuthReason | undefined) {
     return 'Use Google to sign in, then we’ll reopen your generation panel so you can kick off the podcast right away.';
   }
 
+  if (reason === 'universe-load') {
+    return 'Your session has ended. Use Google to sign in again, then we’ll take you back to your universe.';
+  }
+
   return 'Use Google to sign in. New Apple Pie accounts are created automatically the first time you continue.';
 }
 
@@ -303,6 +307,10 @@ function getTitle(reason: AuthReason | undefined) {
 
   if (reason === 'podcast-generate') {
     return 'Sign in to generate this podcast';
+  }
+
+  if (reason === 'universe-load') {
+    return 'Sign in to see your universe';
   }
 
   return 'Sign in with Google';

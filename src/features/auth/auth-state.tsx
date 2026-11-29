@@ -17,6 +17,9 @@ type AuthContextValue = {
   entitlementStatus: EntitlementStatus;
   isAuthenticated: boolean;
   isBillingReady: boolean;
+  // False until the persisted session has been read, so screens can tell
+  // "signed out" apart from "not known yet" and avoid flashing signed-out UI.
+  isSessionResolved: boolean;
   profile: EditableProfile;
   session: Session | null;
   signOut: () => Promise<void>;
@@ -184,6 +187,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       entitlementStatus,
       isAuthenticated: authState.isSignedIn,
       isBillingReady,
+      isSessionResolved: hasResolvedSession,
       profile,
       session,
       signOut,
@@ -195,6 +199,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       authState.isSignedIn,
       displayName,
       entitlementStatus,
+      hasResolvedSession,
       isBillingReady,
       profile,
       session,
