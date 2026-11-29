@@ -99,6 +99,23 @@ test.describe('map states', () => {
       .toBeNull();
   });
 
+  test('a 401 with an empty body still asks the user to sign in again', async ({ page }) => {
+    await mockProvisionApi(page, { body: {}, status: 200 });
+    // Registered after the mock, so it wins: a gateway or proxy 401 often has
+    // no JSON body at all.
+    await page.route('**/universe', (route) =>
+      route.request().resourceType() === 'document'
+        ? route.continue()
+        : route.fulfill({ body: '', status: 401 }),
+    );
+    await page.route('**/auth/v1/logout**', (route) => route.fulfill({ status: 204 }));
+
+    await primeSignedInSession(page, '/universe');
+
+    await expect(page).toHaveURL(/\/auth\?/);
+    await expect(page.getByText('Sign in to see your universe')).toBeVisible();
+  });
+
   test('signing out discards the user map and shows the sample map again', async ({ page }) => {
     const requests = await mockProvisionApi(page, { body: USER_UNIVERSE, status: 200 });
     await page.route('**/auth/v1/logout**', (route) => route.fulfill({ status: 204 }));
