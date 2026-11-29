@@ -128,21 +128,29 @@ async function requestJson(input: string, init?: RequestInit): Promise<unknown> 
     throw toProvisionRequestError(error);
   }
 
-  const text = await response.text();
-  const payload = parseJsonValue(text);
-
   if (response.status === 401) {
     // The server rejected the token rather than the request. Raised as an auth
     // error so the caller sends the user to sign in again, instead of showing
     // the API's deliberately opaque "unauthorized" string as a failure.
+    // Checked before the body is read: a 401 from a gateway may have no JSON.
     throw new AuthSessionMissingError('Invalid JWT');
   }
 
+  const text = await response.text();
+
   if (!response.ok) {
-    throw new Error(getErrorMessage(payload, response.status));
+    throw new Error(getErrorMessage(parseOptionalJsonValue(text), response.status));
   }
 
-  return payload;
+  return parseJsonValue(text);
+}
+
+function parseOptionalJsonValue(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
 }
 
 function toProvisionRequestError(error: unknown) {
