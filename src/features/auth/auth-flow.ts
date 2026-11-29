@@ -1,6 +1,6 @@
 import type { Href } from 'expo-router';
 
-export type AuthReason = 'account-save' | 'podcast-generate' | 'recording-send';
+export type AuthReason = 'account-save' | 'podcast-generate' | 'recording-send' | 'universe-load';
 
 const AUTH_SESSION_UNAVAILABLE_PATTERN = /auth session missing|jwt expired|invalid jwt/i;
 

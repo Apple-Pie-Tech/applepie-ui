@@ -64,7 +64,10 @@ export function mergePodcastListItem(
 }
 
 export async function fetchUniverse(): Promise<ProvisionUniverseResponse> {
-  const payload = asRecord(await requestJson(getProvisionEndpoint('/universe')), 'universe');
+  const payload = asRecord(
+    await requestJson(getProvisionEndpoint('/universe'), { headers: await buildAuthHeaders() }),
+    'universe',
+  );
   return {
     edges: readRequiredRecordArray(payload.edges, 'edges').map((item) => ({
       source_id: readRequiredString(item.source_id, 'source_id'),
@@ -81,9 +84,8 @@ export async function fetchUniverse(): Promise<ProvisionUniverseResponse> {
 }
 
 export async function createPodcast(label: string): Promise<ProvisionPodcastDetail> {
-  // Only on the write. The API verifies the bearer token on POST /podcasts and
-  // leaves the reads open, so sending credentials on every GET would imply a
-  // check that is not there. Throws AuthSessionMissingError with no live
+  // The `x-api-key` stays on the write only: it gates the Bedrock and Polly
+  // spend of POST /podcasts. Throws AuthSessionMissingError with no live
   // session, which the caller routes to the sign-in screen.
   const headers = await buildAuthHeaders({
     'Content-Type': 'application/json',
@@ -99,12 +101,22 @@ export async function createPodcast(label: string): Promise<ProvisionPodcastDeta
   );
 }
 
+// The reads require the bearer token and return only the caller's data: the
+// API answers 401 without one and 404 for another user's podcast id. Each
+// throws AuthSessionMissingError with no live session, so callers must not
+// call them while signed out.
 export async function fetchPodcastDetail(podcastId: string): Promise<ProvisionPodcastDetail> {
-  return parsePodcastDetail(await requestJson(getProvisionEndpoint(`/podcasts/${podcastId}`)));
+  return parsePodcastDetail(
+    await requestJson(getProvisionEndpoint(`/podcasts/${encodeURIComponent(podcastId)}`), {
+      headers: await buildAuthHeaders(),
+    }),
+  );
 }
 
 export async function fetchPodcasts(): Promise<ProvisionPodcastListItem[]> {
-  return parsePodcastList(await requestJson(getProvisionEndpoint('/podcasts')));
+  return parsePodcastList(
+    await requestJson(getProvisionEndpoint('/podcasts'), { headers: await buildAuthHeaders() }),
+  );
 }
 
 async function requestJson(input: string, init?: RequestInit): Promise<unknown> {

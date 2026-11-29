@@ -512,9 +512,24 @@ const categoryCenters: Record<UniverseCategory, { x: number; y: number }> = {
 
 const categoryOrder: UniverseCategory[] = ['person', 'place', 'feeling', 'era', 'event'];
 
+// The bundled sample map, kept so it can be restored after a user's map was
+// shown. Shown only to signed-out visitors, under a "Sample data" banner.
+const sampleUniverseData = { ...universeData };
+
+const EMPTY_UNIVERSE: ProvisionUniverseResponse = { edges: [], points: [] };
+
 export function hydrateUniverseDataFromApi(response: ProvisionUniverseResponse) {
   const next = buildProvisionedUniverseData(response);
   Object.assign(universeData, next);
+}
+
+export function showSampleUniverseData() {
+  Object.assign(universeData, sampleUniverseData);
+}
+
+/** Drops whatever map is loaded, so nothing (sample or a user's) is drawn. */
+export function clearUniverseData() {
+  hydrateUniverseDataFromApi(EMPTY_UNIVERSE);
 }
 
 function buildProvisionedUniverseData(response: ProvisionUniverseResponse) {
