@@ -55,3 +55,25 @@ export async function buildAuthHeaders(
     Authorization: `Bearer ${token}`,
   };
 }
+
+/**
+ * Drops a session the API has rejected with 401, on this device only.
+ *
+ * By the time the API says 401, getSupabaseAccessToken() has already tried a
+ * refresh, so the session is dead. Removing it locally is what lets the sign-in
+ * screen show: that screen sends a signed-in user straight back to returnTo,
+ * which would retry with the same token and loop. `local` scope so other
+ * devices stay signed in. supabase-js still calls its logout endpoint first and
+ * keeps the session if that call fails outright (a 401 there is fine), so this
+ * reports whether the session is actually gone.
+ */
+export async function discardRejectedSession(): Promise<boolean> {
+  const { error } = await supabase.auth.signOut({ scope: 'local' });
+
+  if (error) {
+    console.warn('[auth] failed to discard a rejected session', error);
+    return false;
+  }
+
+  return true;
+}

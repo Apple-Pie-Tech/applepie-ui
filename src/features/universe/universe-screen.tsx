@@ -24,6 +24,7 @@ import {
   isAuthSessionUnavailableError,
   readSearchParam,
 } from '@/features/auth/auth-flow';
+import { discardRejectedSession } from '@/features/auth/access-token';
 import { useAuth } from '@/features/auth/auth-state';
 import { useRecording } from '@/features/recording/recording-state';
 import {
@@ -36,12 +37,15 @@ import {
 } from '@/features/universe/provision-client';
 
 import {
+  clearUniverseData,
   hydrateUniverseDataFromApi,
+  showSampleUniverseData,
   StoryNode,
   TopicNode,
   universeData,
   UniverseCategory,
 } from './universe-data';
+import { isEmptyLoadedMap, isSampleMap, MapState, toFailedMapState } from './universe-state';
 
 type Camera = {
   x: number;
@@ -335,7 +339,8 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const params = useLocalSearchParams<{ menu?: string | string[]; topicId?: string | string[] }>();
-  const { entitlementStatus, isAuthenticated, isBillingReady } = useAuth();
+  const { entitlementStatus, isAuthenticated, isBillingReady, isSessionResolved, user } = useAuth();
+  const userId = user?.id ?? null;
   const recording = useRecording();
   const webDockBottomOffset = Math.max(insets.bottom + 12, 22);
   const webDockHeight = recording.status === 'idle' ? 54 : 68;
@@ -350,8 +355,9 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [showHint, setShowHint] = useState(true);
-  const [provisionState, setProvisionState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [provisionError, setProvisionError] = useState<string | null>(null);
+  const [mapState, setMapState] = useState<MapState>({ kind: 'loading' });
+  const mapRequestIdRef = useRef(0);
+  const reauthPendingRef = useRef(false);
   const [podcastHydrationError, setPodcastHydrationError] = useState<string | null>(null);
   const [podcastJobsByLabel, setPodcastJobsByLabel] = useState<Record<string, ProvisionPodcastDetail>>({});
   const [podcastErrorsByLabel, setPodcastErrorsByLabel] = useState<Record<string, string>>({});
@@ -365,6 +371,11 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
   const pathname = usePathname();
   const isOnRoute =
     (mode === 'record' && pathname === '/record') || (mode === 'universe' && pathname === '/universe');
+  const isOnRouteRef = useRef(isOnRoute);
+  isOnRouteRef.current = isOnRoute;
+  // Nothing is drawn while a signed-in map loads, so neither the sample nor an
+  // earlier map shows under the loading state.
+  const isMapDrawn = mapState.kind !== 'loading';
   const queryValue = normalize(query);
   const pendingTopicId = readSearchParam(params.topicId);
   const pendingMenu = readSearchParam(params.menu);
@@ -444,36 +455,102 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
     setShowHint(false);
   }, [isRecordMode]);
 
-  const loadUniverse = useCallback(async () => {
-    setProvisionState('loading');
-    setProvisionError(null);
+  // Puts the map that belongs to `next` into the shared universe data, then
+  // redraws. Loading leaves the data alone and draws nothing over it (see
+  // isMapDrawn), so a refresh never flashes the sample or an empty map.
+  const showMapState = useCallback(
+    (next: MapState) => {
+      if (next.kind === 'signed-out') {
+        showSampleUniverseData();
+      } else if (next.kind === 'loaded') {
+        hydrateUniverseDataFromApi(next.universe);
+      } else if (next.kind === 'failed') {
+        clearUniverseData();
+      }
 
-    try {
-      const response = await fetchUniverse();
-      hydrateUniverseDataFromApi(response);
+      setMapState(next);
       setDataVersion((current) => current + 1);
-      setProvisionState('ready');
       setSelected(null);
       setMenuOpen(false);
 
-      if (layoutRef.current.width && layoutRef.current.height) {
+      if (next.kind !== 'loading' && layoutRef.current.width && layoutRef.current.height) {
         setCameraState(initialCamera(layoutRef.current));
       }
+    },
+    [setCameraState],
+  );
+
+  const loadUniverse = useCallback(async () => {
+    const requestId = mapRequestIdRef.current + 1;
+    mapRequestIdRef.current = requestId;
+    showMapState({ kind: 'loading' });
+
+    try {
+      const response = await fetchUniverse();
+      if (mapRequestIdRef.current === requestId) {
+        showMapState({ kind: 'loaded', universe: response });
+      }
     } catch (error) {
-      setProvisionState('error');
-      setProvisionError(
-        error instanceof Error
-          ? `${error.message}. Showing preview map.`
-          : 'Live universe unavailable. Showing preview map.',
-      );
+      if (mapRequestIdRef.current !== requestId) {
+        return;
+      }
+
+      if (isAuthSessionUnavailableError(error)) {
+        // The API rejected a token that getSession() could not refresh. Drop
+        // it; the signed-out branch below then sends the user to sign in.
+        reauthPendingRef.current = true;
+        if (await discardRejectedSession()) {
+          return;
+        }
+
+        reauthPendingRef.current = false;
+        if (mapRequestIdRef.current === requestId) {
+          showMapState({ kind: 'failed', message: 'Your session has ended. Sign out and sign in again.' });
+        }
+        return;
+      }
+
+      showMapState(toFailedMapState(error));
     }
-  }, [setCameraState]);
+  }, [showMapState]);
 
+  // Signed out: the bundled sample, and no request without a token. Signed in:
+  // the user's own map. A user change (sign-out included) invalidates any
+  // request still in flight, so a late response cannot repaint the old map.
   useEffect(() => {
+    if (!isSessionResolved) {
+      return;
+    }
+
+    if (!userId) {
+      mapRequestIdRef.current += 1;
+      showMapState({ kind: 'signed-out' });
+
+      // Routed only once the session is gone from auth state: the sign-in
+      // screen sends a still-signed-in user straight back to returnTo.
+      if (reauthPendingRef.current) {
+        reauthPendingRef.current = false;
+        if (isOnRouteRef.current) {
+          router.push(buildAuthHref({ reason: 'universe-load', returnTo: isRecordMode ? '/record' : '/universe' }));
+        }
+      }
+      return;
+    }
+
     void loadUniverse();
-  }, [loadUniverse]);
+  }, [isRecordMode, isSessionResolved, loadUniverse, router, showMapState, userId]);
 
   useEffect(() => {
+    // Podcasts belong to one user: a sign-out or user change discards them,
+    // and nothing is fetched without a token.
+    setPodcastJobsByLabel({});
+    setPodcastErrorsByLabel({});
+    setPodcastHydrationError(null);
+
+    if (!userId) {
+      return;
+    }
+
     let cancelled = false;
 
     const hydratePodcasts = async () => {
@@ -495,7 +572,8 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
           return next;
         });
       } catch (error) {
-        if (cancelled) {
+        // A rejected session is handled by the map load, which signs out.
+        if (cancelled || isAuthSessionUnavailableError(error)) {
           return;
         }
 
@@ -514,7 +592,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     const activeJobs = Object.values(podcastJobsByLabel).filter(
@@ -594,7 +672,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
   const searchResults = useMemo(() => {
     void dataVersion;
 
-    if (!queryValue) {
+    if (!queryValue || !isMapDrawn) {
       return [] as TopicNode[];
     }
 
@@ -606,7 +684,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
         return scoreB - scoreA;
       })
       .slice(0, 8);
-  }, [dataVersion, queryValue]);
+  }, [dataVersion, isMapDrawn, queryValue]);
 
   const handlePodcastGenerate = useCallback(async () => {
     if (!selectedLabel || !selected) {
@@ -875,7 +953,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
   );
 
   useEffect(() => {
-    if (isRecordMode || !isOnRoute || provisionState !== 'ready' || !layout.width || !layout.height) {
+    if (isRecordMode || !isOnRoute || !isMapDrawn || !layout.width || !layout.height) {
       return;
     }
 
@@ -899,7 +977,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
     openSelected,
     pendingMenu,
     pendingTopicId,
-    provisionState,
+    isMapDrawn,
     router,
   ]);
 
@@ -1055,7 +1133,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
 
   const topicLabels = useMemo(() => {
     void dataVersion;
-    if (isRecordMode || !layout.width || !layout.height) {
+    if (isRecordMode || !isMapDrawn || !layout.width || !layout.height) {
       return [];
     }
 
@@ -1151,7 +1229,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
     });
 
     return labels;
-  }, [activeTopics, camera, dataVersion, isRecordMode, layout, queryValue]);
+  }, [activeTopics, camera, dataVersion, isMapDrawn, isRecordMode, layout, queryValue]);
 
   const hint = camera.scale < 1 ? 'Drag to swim through your life graph' : camera.scale < 2.6 ? 'Tap a glow to enter a topic' : 'Long-press a node to generate';
   const recordTargetPoint = useMemo(() => recordTarget(layout, navigationInset), [layout, navigationInset]);
@@ -1162,7 +1240,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
         <View style={styles.spaceBase} />
         {layout.width > 0 &&
           universeData.stars.map((star) => <Star key={star.id} camera={camera} layout={layout} star={star} />)}
-        {layout.width > 0 && (
+        {layout.width > 0 && isMapDrawn && (
           <GraphLayer
             activeStories={activeStories}
             activeTopics={activeTopics}
@@ -1270,21 +1348,43 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
         </View>
         )}
 
-        {showHint && !isRecordMode && !selected && !menuOpen && !provisionError && provisionState !== 'loading' && (
+        {isSampleMap(mapState) && (
+          <View pointerEvents="none" style={[styles.sampleBanner, { top: insets.top + (isRecordMode ? 14 : 66) }]}>
+            <Text style={styles.sampleBannerText}>Sample data</Text>
+          </View>
+        )}
+
+        {showHint && !isRecordMode && !selected && !menuOpen && isMapDrawn && mapState.kind !== 'failed' && !isEmptyLoadedMap(mapState) && (
           <View pointerEvents="none" style={[styles.hint, { bottom: navigationInset + 88 }]}> 
             <Text style={styles.hintText}>{hint}</Text>
           </View>
         )}
 
-        {!isRecordMode && provisionState === 'loading' && (
+        {!isRecordMode && mapState.kind === 'loading' && (
           <View pointerEvents="none" style={[styles.hint, { bottom: navigationInset + 88 }]}> 
-            <Text style={styles.hintText}>Loading live universe…</Text>
+            <Text style={styles.hintText}>Loading your universe…</Text>
           </View>
         )}
 
-        {!isRecordMode && provisionError && (
-          <View pointerEvents="none" style={[styles.hint, styles.hintWarning, { bottom: navigationInset + 88 }]}> 
-            <Text style={styles.hintText}>{provisionError}</Text>
+        {!isRecordMode && isEmptyLoadedMap(mapState) && (
+          <View pointerEvents="none" style={[styles.hint, { bottom: navigationInset + 88 }]}> 
+            <Text style={styles.hintText}>No memories yet. Record one to start your map.</Text>
+          </View>
+        )}
+
+        {!isRecordMode && mapState.kind === 'failed' && (
+          <View style={[styles.hint, styles.hintWarning, styles.mapError, { bottom: navigationInset + 88 }]}> 
+            <Text style={styles.hintText}>{mapState.message}</Text>
+            <Pressable
+              accessibilityLabel="Try again"
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => {
+                void loadUniverse();
+              }}
+              style={({ pressed }) => pressed && styles.pressed}>
+              <Text style={styles.mapErrorRetry}>Try again</Text>
+            </Pressable>
           </View>
         )}
 
@@ -1294,7 +1394,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
             style={[
               styles.hint,
               styles.hintWarning,
-              { bottom: navigationInset + (provisionError ? 152 : 88) },
+              { bottom: navigationInset + (mapState.kind === 'failed' ? 152 : 88) },
             ]}>
             <Text style={styles.hintText}>{podcastHydrationError}</Text>
           </View>
@@ -2401,6 +2501,34 @@ const styles = StyleSheet.create({
   hintWarning: {
     backgroundColor: 'rgba(75, 36, 24, 0.94)',
     borderColor: 'rgba(255, 174, 140, 0.32)',
+  },
+  mapError: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 10,
+  },
+  mapErrorRetry: {
+    color: APPLE_ORANGE,
+    fontFamily: bodyFont,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  sampleBanner: {
+    alignSelf: 'center',
+    backgroundColor: 'rgba(255, 122, 61, 0.18)',
+    borderColor: 'rgba(255, 122, 61, 0.55)',
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    position: 'absolute',
+  },
+  sampleBannerText: {
+    color: TEXT,
+    fontFamily: bodyFont,
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.4,
   },
   hintText: {
     color: 'rgba(255, 244, 227, 0.7)',
