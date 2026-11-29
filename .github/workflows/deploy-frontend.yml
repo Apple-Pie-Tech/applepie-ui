@@ -3,14 +3,27 @@ name: Deploy frontend
 # Builds the Expo web bundle and publishes it to the S3 bucket behind
 # CloudFront. Replaces deploy-azure-static-web-app.yml, whose target no longer
 # exists.
+#
+# Which stack: a push to main publishes to dev. Prod is published only on
+# purpose, by running this workflow by hand with environment=prod. The deploy
+# job runs in the GitHub Environment of the same name, which holds that stack's
+# variables (API URLs and keys, bucket, distribution, deploy role) and lets only
+# main deploy; the stack's deploy role trusts that environment and nothing else.
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      environment:
+        description: Stack to publish to
+        type: choice
+        options: [dev, prod]
+        default: dev
 
 concurrency:
-  group: deploy-frontend-${{ github.ref }}
+  # One group per stack; `inputs` is empty on a push, so a push resolves to dev.
+  group: deploy-frontend-${{ inputs.environment || 'dev' }}
   cancel-in-progress: false
 
 permissions:
@@ -32,6 +45,7 @@ jobs:
     name: Build and publish
     runs-on: ubuntu-latest
     needs: test
+    environment: ${{ inputs.environment || 'dev' }}
     permissions:
       contents: read
       # Required for OIDC. Without it the role assumption fails with a message
@@ -60,7 +74,10 @@ jobs:
           # therefore public by definition. They belong in repository
           # *variables*, not secrets: putting them in secrets implies a
           # confidentiality the bundle cannot provide, and GitHub would mask
-          # them in logs while shipping them to every visitor.
+          # them in logs while shipping them to every visitor. The Supabase and
+          # RevenueCat values are repository-wide; the API URLs and keys come
+          # from the job's environment, so each stack's bundle calls its own
+          # functions.
           EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
           EXPO_PUBLIC_INGEST_API_URL: ${{ vars.EXPO_PUBLIC_INGEST_API_URL }}
