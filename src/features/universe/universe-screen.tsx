@@ -2648,6 +2648,8 @@ const styles = StyleSheet.create({
   },
   recordNodeWrap: {
     alignItems: 'center',
+    // Round like the button: on web the shadow is a box-shadow on this view's box.
+    borderRadius: 999,
     height: 132,
     justifyContent: 'center',
     shadowColor: APPLE_ORANGE_DEEP,
