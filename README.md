@@ -18,8 +18,9 @@ npm run android
 
 ## Routes
 
-`/` is the public "coming soon" landing page. It explains the product, carries no
-sign-in control, and links nowhere. The app sits behind it:
+`/` is the public "early access" landing page. It explains the product and links to
+Google sign-in (returning to `/universe`) and to the sample map; a signed-in visitor gets
+"Open your universe" instead. The app sits behind it:
 
 - `/universe` -- the memory graph (the Universe tab)
 - `/record` -- the recording flow

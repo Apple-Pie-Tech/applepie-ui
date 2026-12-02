@@ -6,8 +6,8 @@
  * the page is outward-facing, so an unsourced sentence is a guess in public.
  */
 
-/** The page has to say this, and it is all the page promises. */
-export const LANDING_STATUS = 'Coming soon';
+/** The app is open to sign-ins; it is still early, so the page says so. */
+export const LANDING_STATUS = 'Early access';
 
 /** `app.json` -> `expo.ios.infoPlist`, `data-ingestion/README.md` -> "Apple Pie Data Ingestion". */
 export const LANDING_BRAND = 'Apple Pie';
@@ -70,11 +70,10 @@ export const LANDING_STEPS: readonly LandingStep[] = [
   },
 ];
 
-/**
- * Honest status, not a promise. The repository still carries a manual
- * verification checklist and placeholder generation actions (`README.md`,
- * `src/features/universe/universe-screen.tsx`), and this page deliberately
- * carries no sign-in or sign-up control.
- */
+/** `src/app/auth.tsx` -> the default sign-in description. */
 export const LANDING_NOTE =
-  'Apple Pie is still being built, and there is nothing to sign up for yet.';
+  'Apple Pie is in early access. Sign in with Google to record your own memories; your account is created the first time you continue.';
+
+export const LANDING_SIGN_IN = 'Sign in with Google';
+export const LANDING_OPEN_APP = 'Open your universe';
+export const LANDING_EXPLORE = 'Explore the sample map';

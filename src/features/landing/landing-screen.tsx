@@ -1,12 +1,17 @@
+import { Link, type Href } from 'expo-router';
 import React from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Fonts, Spacing } from '@/constants/theme';
+import { useAuth } from '@/features/auth/auth-state';
 import {
   LANDING_BRAND,
+  LANDING_EXPLORE,
   LANDING_HEADLINE,
   LANDING_LEDE,
   LANDING_NOTE,
+  LANDING_OPEN_APP,
+  LANDING_SIGN_IN,
   LANDING_STATUS,
   LANDING_STEPS,
   type LandingStep,
@@ -22,6 +27,8 @@ const APPLE_ORANGE = '#ff965c';
 const MAX_PANEL_WIDTH = 680;
 
 export function LandingScreen() {
+  const { isAuthenticated } = useAuth();
+
   return (
     <View style={styles.screen}>
       <View pointerEvents="none" style={styles.glowTop} />
@@ -47,6 +54,17 @@ export function LandingScreen() {
           </Text>
           <Text style={styles.lede}>{LANDING_LEDE}</Text>
 
+          <View style={styles.actions}>
+            {isAuthenticated ? (
+              <LandingLink href={'/universe' as Href} label={LANDING_OPEN_APP} primary />
+            ) : (
+              <>
+                <LandingLink href={'/auth?returnTo=%2Funiverse' as Href} label={LANDING_SIGN_IN} primary />
+                <LandingLink href={'/universe' as Href} label={LANDING_EXPLORE} />
+              </>
+            )}
+          </View>
+
           <View style={styles.rule} />
 
           <View style={styles.steps}>
@@ -58,10 +76,19 @@ export function LandingScreen() {
           <View style={styles.rule} />
 
           <Text style={styles.note}>{LANDING_NOTE}</Text>
-          <Text style={styles.closing}>{LANDING_STATUS}</Text>
         </View>
       </ScrollView>
     </View>
+  );
+}
+
+function LandingLink({ href, label, primary = false }: { href: Href; label: string; primary?: boolean }) {
+  return (
+    <Link asChild href={href}>
+      <Pressable accessibilityRole="link" style={StyleSheet.flatten([styles.action, primary ? styles.actionPrimary : null])}>
+        <Text style={[styles.actionText, primary ? styles.actionTextPrimary : null]}>{label}</Text>
+      </Pressable>
+    </Link>
   );
 }
 
@@ -78,6 +105,33 @@ function StepRow({ index, step }: { index: number; step: LandingStep }) {
 }
 
 const styles = StyleSheet.create({
+  action: {
+    alignItems: 'center',
+    borderColor: 'rgba(255, 244, 227, 0.28)',
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.three,
+  },
+  actionPrimary: {
+    backgroundColor: APPLE_ORANGE,
+    borderColor: APPLE_ORANGE,
+  },
+  actionText: {
+    color: TEXT,
+    fontFamily: Fonts.sans,
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  actionTextPrimary: {
+    color: SPACE,
+  },
+  actions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.three,
+    marginTop: Spacing.four,
+  },
   brand: {
     color: TEXT,
     fontFamily: Fonts.sans,
@@ -85,15 +139,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 2.4,
     marginBottom: Spacing.three,
-    textTransform: 'uppercase',
-  },
-  closing: {
-    color: APPLE_ORANGE,
-    fontFamily: Fonts.mono,
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1.6,
-    marginTop: Spacing.two,
     textTransform: 'uppercase',
   },
   glowBottom: {
