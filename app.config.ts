@@ -100,6 +100,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         },
       ],
       'expo-audio',
+      // Excludes SecureStore's entries from Android Auto Backup: they are
+      // encrypted with a device-bound key and cannot be read after a restore.
+      'expo-secure-store',
     ],
     experiments: {
       typedRoutes: true,
