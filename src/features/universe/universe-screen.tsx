@@ -340,7 +340,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const params = useLocalSearchParams<{ menu?: string | string[]; topicId?: string | string[] }>();
-  const { entitlementStatus, isAuthenticated, isBillingReady, isSessionResolved, user } = useAuth();
+  const { isAuthenticated, isSessionResolved, user } = useAuth();
   // Fixed for the session: false on native store builds, true on web.
   const [showPodcasts] = useState(podcastsAvailable);
   const userId = user?.id ?? null;
@@ -707,22 +707,9 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
       return;
     }
 
-    if (!isBillingReady) {
-      setPodcastErrorsByLabel((current) => ({
-        ...current,
-        [selectedLabel]: 'Checking your subscription…',
-      }));
-      return;
-    }
-
-    if (entitlementStatus !== 'entitled') {
-      setPodcastErrorsByLabel((current) => ({
-        ...current,
-        [selectedLabel]: 'Podcast generation requires an active subscription.',
-      }));
-      return;
-    }
-
+    // No client-side entitlement check: POST /podcasts is the gate. It
+    // accepts allow-listed and RevenueCat-entitled users and answers 403 to
+    // everyone else, which createPodcast turns into a readable message.
     setPodcastPendingLabel(selectedLabel);
     setPodcastErrorsByLabel((current) => {
       const next = { ...current };
@@ -762,7 +749,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
     } finally {
       setPodcastPendingLabel((current) => (current === selectedLabel ? null : current));
     }
-  }, [entitlementStatus, isAuthenticated, isBillingReady, router, selected, selectedLabel]);
+  }, [isAuthenticated, router, selected, selectedLabel]);
 
   const activeTopics = useMemo(() => {
     void dataVersion;

@@ -55,6 +55,7 @@ const INGEST_REQUEST_PATTERN = /\[requestfailed\] POST .*\/ingest\b/i;
 const STATUS_413_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 413/i;
 const LIMIT_SECONDS = maxRecordingSecondsFor(SPEECH_BITS_PER_SECOND);
 const LIMIT_MESSAGE = recordingLimitMessage(LIMIT_SECONDS);
+const FORBIDDEN_403_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 403/i;
 const OUTAGE_503_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 503/i;
 const UNMATCHED_404_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 404/i;
 
@@ -364,6 +365,33 @@ test.describe('podcast entry points', () => {
     await expect(page.getByText('Sign in to generate this podcast')).toHaveCount(0);
 
     await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
+  test('podcasts shown on web: the server decides, and its 403 reads clearly', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    // No client entitlement: on web the app no longer refuses on its own, so
+    // an allow-listed user can generate and anyone else sees the server's 403.
+    await primeSignedInSession(page, '/universe');
+    const provisionApi = await mockProvisionApi(page, {
+      createSequence: [{ body: { detail: 'podcast_entitlement_required' }, status: 403 }],
+      initialPodcasts: [],
+      universeResponse: LIVE_UNIVERSE_RESPONSE,
+    });
+
+    await expect(page.getByText('Loading your universe…')).toHaveCount(0, { timeout: 10_000 });
+    await page.getByLabel('Search memories').click();
+    await page.getByPlaceholder('Search places, people, feelings').fill('Mom');
+    await page.getByRole('button', { name: 'Open topic Mom from search' }).click();
+    await page.getByText('Generate something').click();
+    await clickGenerationAction(page, 'Podcast episode');
+
+    await expect(page.getByText('Podcasts are not available for your account yet.')).toBeVisible();
+    expect(provisionApi.createCalls).toBe(1);
+
+    await finalizeDiagnostics({
+      allowedDiagnostics: [FORBIDDEN_403_PATTERN],
+      requiredDiagnostics: [FORBIDDEN_403_PATTERN],
+    });
   });
 });
 
