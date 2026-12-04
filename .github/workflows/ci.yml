@@ -1,6 +1,7 @@
 name: CI
 
-# The test suite: lint, typecheck and the Playwright browser suite.
+# The test suite: lint, typecheck, the native JS bundles and the Playwright
+# browser suite.
 #
 # Also the deploy gate. deploy-frontend.yml calls this workflow with
 # `uses: ./.github/workflows/ci.yml` and will not publish until it is green, so
@@ -69,6 +70,14 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+      - name: Bundle for Android and iOS
+        # The browser suite only bundles for web, so a native-only break (an
+        # import of a missing module, a .native.tsx that does not compile, a
+        # bad app.config.ts) would otherwise first show up in a release build.
+        # Exporting the JS bundles catches those without a Gradle or Xcode
+        # build, which stays in the release workflow.
+        run: npx expo export --platform android --platform ios
 
       - name: Install the Playwright browser
         # Chromium only: playwright.config.ts has a single project pinned to
