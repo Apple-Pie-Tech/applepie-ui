@@ -1,5 +1,5 @@
 import type { Href } from 'expo-router';
-import { useRouter } from 'expo-router';
+import { Link, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -15,6 +15,7 @@ import {
 import { Fonts, Spacing } from '@/constants/theme';
 import { buildAuthHref, isAuthSessionUnavailableError } from '@/features/auth/auth-flow';
 import { useAuth } from '@/features/auth/auth-state';
+import { PRIVACY_LINK_LABEL } from '@/features/privacy/privacy-copy';
 import { getRevenueCatEntitlementState, podcastsAvailable, restoreRevenueCatPurchases } from '@/lib/revenuecat';
 
 const SPACE = '#03050c';
@@ -348,6 +349,10 @@ export function AccountScreen() {
               </Text>
             </View>
           ) : null}
+
+          <Link href={'/privacy' as Href} style={styles.privacyLink}>
+            {PRIVACY_LINK_LABEL}
+          </Link>
         </View>
       </ScrollView>
     </View>
@@ -627,6 +632,15 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.82,
+  },
+  privacyLink: {
+    alignSelf: 'center',
+    color: MUTED,
+    fontFamily: Fonts.sans,
+    fontSize: 14,
+    fontWeight: '600',
+    marginTop: Spacing.four,
+    textDecorationLine: 'underline',
   },
   primaryButton: {
     backgroundColor: APPLE_ORANGE,
