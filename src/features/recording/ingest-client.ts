@@ -6,6 +6,7 @@ import { buildAuthHeaders } from '@/features/auth/access-token';
 import { getIngestEndpoint, ingestApiKey } from '@/constants/ingest';
 
 import { createRecordingUploadAudioBody } from './recording-capability';
+import { exceedsUploadLimit, isUploadTooLargeResponse, RecordingTooLargeError } from './recording-limits';
 
 export type IngestResult = {
   audio_url?: string;
@@ -23,6 +24,7 @@ export type RecordingUpload = {
 export async function submitRecordingToIngest(
   recording: RecordingUpload,
   userId: string,
+  maxRecordingSeconds: number,
 ): Promise<IngestResult> {
   const canonicalUserId = userId.trim();
   if (!canonicalUserId) {
@@ -32,6 +34,12 @@ export async function submitRecordingToIngest(
   const endpoint = getIngestEndpoint();
   const formData = new FormData();
   const file = await createRecordingUploadAudioBody(recording.uri);
+  // The byte guard: the timer stops recordings at a length that should fit, but
+  // a browser that ignores the requested bitrate, or an encoder that overshoots,
+  // can still produce a file ingest would refuse. Refuse it here, before upload.
+  if (exceedsUploadLimit(file.size)) {
+    throw new RecordingTooLargeError(maxRecordingSeconds);
+  }
 
   formData.append(
     'metadata',
@@ -63,6 +71,9 @@ export async function submitRecordingToIngest(
 
   const payload = await readJson(response);
   if (!response.ok) {
+    if (isUploadTooLargeResponse(response.status, payload?.detail)) {
+      throw new RecordingTooLargeError(maxRecordingSeconds);
+    }
     throw new Error(getErrorMessage(payload, response.status));
   }
 

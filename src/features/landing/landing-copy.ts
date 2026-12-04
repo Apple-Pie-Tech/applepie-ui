@@ -9,13 +9,13 @@
 /** The app is open to sign-ins; it is still early, so the page says so. */
 export const LANDING_STATUS = 'Early access';
 
-/** `app.json` -> `expo.ios.infoPlist`, `data-ingestion/README.md` -> "Apple Pie Data Ingestion". */
+/** `app.config.ts` -> `ios.infoPlist`, `data-ingestion/README.md` -> "Apple Pie Data Ingestion". */
 export const LANDING_BRAND = 'Apple Pie';
 
 /** `README.md` -> "Expo/React Native UI for the Apple Pie memory graph, recording flow, and generation triggers." */
 export const LANDING_HEADLINE = 'A memory graph for the stories you tell out loud.';
 
-/** `app.json` -> `expo.ios.infoPlist.NSMicrophoneUsageDescription`, verbatim. */
+/** `app.config.ts` -> `ios.infoPlist.NSMicrophoneUsageDescription`, verbatim. */
 export const LANDING_LEDE =
   'Apple Pie records your voice memories so you can revisit them later.';
 

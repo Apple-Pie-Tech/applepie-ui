@@ -1,8 +1,4 @@
-import {
-  RecordingPresets,
-  useAudioRecorder,
-  useAudioRecorderState,
-} from 'expo-audio';
+import { useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import React, {
   createContext,
   useCallback,
@@ -24,6 +20,15 @@ import {
   getRecordingCapabilityError,
   toRecordingCapabilityError,
 } from './recording-capability';
+import {
+  maxRecordingSecondsFor,
+  RECORDING_LIMIT_LABEL,
+  recordingLimitMessage,
+  RecordingTooLargeError,
+  remainingRecordingSeconds,
+  SPEECH_BITS_PER_SECOND,
+} from './recording-limits';
+import { SPEECH_RECORDING_PRESET } from './speech-recording-preset';
 
 export type RecordingStatus = 'idle' | 'recording' | 'paused' | 'sending' | 'sent' | 'error';
 
@@ -39,8 +44,14 @@ type RecordingContextValue = {
   ingestError: string | null;
   ingestResult: IngestResult | null;
   lastRecording: RecordingResult | null;
+  /** True once the timer stopped capture at the limit; the recording can only be sent or cancelled. */
+  limitReached: boolean;
+  maxRecordingSeconds: number;
+  /** A message to show while recording or paused, such as the limit stop. Errors use ingestError. */
+  notice: string | null;
   pause: () => void;
   permissionGranted: boolean;
+  remainingSeconds: number;
   resume: () => void;
   send: () => void;
   start: () => void;
@@ -49,11 +60,15 @@ type RecordingContextValue = {
   toggle: () => void;
 };
 
+// One limit for every platform: web requests the same bitrate as native, and
+// the byte guard in ingest-client catches a browser that does not honour it.
+const MAX_RECORDING_SECONDS = maxRecordingSecondsFor(SPEECH_BITS_PER_SECOND);
+
 const RecordingContext = createContext<RecordingContextValue | null>(null);
 
 export function RecordingProvider({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, user } = useAuth();
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorder = useAudioRecorder(SPEECH_RECORDING_PRESET);
   const recorderState = useAudioRecorderState(recorder, 250);
 
   const [status, setStatus] = useState<RecordingStatus>('idle');
@@ -63,6 +78,7 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
   const [permissionGranted, setPermissionGranted] = useState(false);
   const [frozenElapsed, setFrozenElapsed] = useState<number | null>(null);
   const [errorLabel, setErrorLabel] = useState<string | null>(null);
+  const [limitReached, setLimitReached] = useState(false);
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const surfaceRecordingError = useCallback((error: Error, fallbackLabel: string) => {
@@ -109,6 +125,7 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
     setIngestError(null);
     setIngestResult(null);
     setLastRecording(null);
+    setLimitReached(false);
 
     (async () => {
       try {
@@ -163,6 +180,10 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
   }, [recorder, surfaceRecordingError]);
 
   const resume = useCallback(() => {
+    if (limitReached) {
+      return;
+    }
+
     clearResetTimer();
     try {
       recorder.record();
@@ -180,7 +201,7 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
       setStatus('error');
       console.warn('[recording] failed to resume', err);
     }
-  }, [clearResetTimer, recorder, surfaceRecordingError]);
+  }, [clearResetTimer, limitReached, recorder, surfaceRecordingError]);
 
   const cancel = useCallback(() => {
     clearResetTimer();
@@ -189,6 +210,7 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
     setIngestError(null);
     setIngestResult(null);
     setLastRecording(null);
+    setLimitReached(false);
     setStatus('idle');
 
     (async () => {
@@ -220,6 +242,7 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
     setErrorLabel(null);
     setIngestError(null);
     setIngestResult(null);
+    setLimitReached(false);
     setStatus('sending');
 
     (async () => {
@@ -236,7 +259,7 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
         setLastRecording(recording);
         retryReady = true;
 
-        const result = await submitRecordingToIngest(recording, userId);
+        const result = await submitRecordingToIngest(recording, userId, MAX_RECORDING_SECONDS);
         setIngestResult(result);
         setStatus('sent');
 
@@ -247,6 +270,17 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
           resetTimerRef.current = null;
         }, 1400);
       } catch (err) {
+        if (err instanceof RecordingTooLargeError) {
+          // Over the byte guard or refused by ingest as too large: sending it
+          // again would fail the same way, so drop it instead of offering a retry.
+          setLastRecording(null);
+          setIngestError(err.message);
+          setErrorLabel(err.statusLabel);
+          setStatus('error');
+          console.warn('[recording] recording too large to send', err);
+          return;
+        }
+
         const capabilityError = getRecordingCapabilityError(err);
         // A dead session reaches here as AuthSessionMissingError, raised either
         // by buildAuthHeaders before the request or by the API's 401. The raw
@@ -266,6 +300,24 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
       }
     })();
   }, [clearResetTimer, isAuthenticated, lastRecording, recorder, recorderState.durationMillis, status, user?.id]);
+
+  const liveElapsed = Math.floor((recorderState.durationMillis ?? 0) / 1000);
+
+  // Auto-stop: at the limit, capture pauses for good. Send and cancel still work;
+  // resume does not. Polled at 250 ms, so it lands within a quarter second.
+  useEffect(() => {
+    if (status !== 'recording' || liveElapsed < MAX_RECORDING_SECONDS) {
+      return;
+    }
+
+    try {
+      recorder.pause();
+    } catch (err) {
+      console.warn('[recording] failed to stop at the limit', err);
+    }
+    setLimitReached(true);
+    setStatus('paused');
+  }, [liveElapsed, recorder, status]);
 
   const toggle = useCallback(() => {
     if (status === 'sending') {
@@ -292,7 +344,6 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
     [clearResetTimer],
   );
 
-  const liveElapsed = Math.floor((recorderState.durationMillis ?? 0) / 1000);
   const elapsedSeconds =
     status === 'idle'
       ? 0
@@ -300,8 +351,13 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
         ? frozenElapsed
         : liveElapsed;
 
+  const remainingSeconds = remainingRecordingSeconds(elapsedSeconds, MAX_RECORDING_SECONDS);
+  const notice = limitReached && status === 'paused' ? recordingLimitMessage(MAX_RECORDING_SECONDS) : null;
+
   const statusLabel =
-    status === 'sending'
+    limitReached && status === 'paused'
+      ? RECORDING_LIMIT_LABEL
+      : status === 'sending'
       ? 'Sending…'
       : status === 'sent'
         ? 'Saved'
@@ -316,8 +372,12 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
       ingestError,
       ingestResult,
       lastRecording,
+      limitReached,
+      maxRecordingSeconds: MAX_RECORDING_SECONDS,
+      notice,
       pause,
       permissionGranted,
+      remainingSeconds,
       resume,
       send,
       start,
@@ -331,8 +391,11 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
       ingestError,
       ingestResult,
       lastRecording,
+      limitReached,
+      notice,
       pause,
       permissionGranted,
+      remainingSeconds,
       resume,
       send,
       start,

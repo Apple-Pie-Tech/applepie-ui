@@ -1,5 +1,10 @@
 import { expect, Page, Route, TestInfo, test } from '@playwright/test';
 
+import {
+  maxRecordingSecondsFor,
+  recordingLimitMessage,
+  SPEECH_BITS_PER_SECOND,
+} from '../../src/features/recording/recording-limits';
 import { primeSignedInSession } from './helpers/auth';
 
 const LIVE_UNIVERSE_RESPONSE = {
@@ -47,6 +52,10 @@ const PODCAST_COLLECTION_REQUEST_PATTERN = /\[requestfailed\] GET .*\/podcasts\b
 const PODCAST_DETAIL_REQUEST_PATTERN = /\[requestfailed\] GET .*\/podcasts\/[^\s]+/i;
 const UNIVERSE_REQUEST_PATTERN = /\[requestfailed\] GET .*\/universe\b/i;
 const INGEST_REQUEST_PATTERN = /\[requestfailed\] POST .*\/ingest\b/i;
+const STATUS_413_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 413/i;
+const LIMIT_SECONDS = maxRecordingSecondsFor(SPEECH_BITS_PER_SECOND);
+const LIMIT_MESSAGE = recordingLimitMessage(LIMIT_SECONDS);
+const FORBIDDEN_403_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 403/i;
 const OUTAGE_503_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 503/i;
 const UNMATCHED_404_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 404/i;
 
@@ -290,6 +299,98 @@ test.describe('non-microphone universe verification', () => {
     await finalizeDiagnostics({
       allowedDiagnostics: [UNMATCHED_404_PATTERN],
       requiredDiagnostics: [UNMATCHED_404_PATTERN],
+    });
+  });
+});
+
+/**
+ * Every podcast entry point hangs off podcastsAvailable() in src/lib/revenuecat.ts:
+ * false on native store builds, true on web. The browser suite renders the
+ * native store behaviour through its dev-only override.
+ */
+test.describe('podcast entry points', () => {
+  test('podcasts hidden: a signed-in topic sheet has no generate button and no podcast fetch', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await hidePodcasts(page);
+    const provisionApi = await mockProvisionApi(page, {
+      initialPodcasts: [],
+      universeResponse: LIVE_UNIVERSE_RESPONSE,
+    });
+    await primeSignedInSession(page, '/universe', { entitled: true });
+
+    await expect(page.getByText('Loading your universe…')).toHaveCount(0, { timeout: 10_000 });
+    await page.getByLabel('Search memories').click();
+    await page.getByPlaceholder('Search places, people, feelings').fill('Mom');
+    await page.getByRole('button', { name: 'Open topic Mom from search' }).click();
+
+    await expect(page.getByLabel('Close details')).toBeVisible();
+    await expect(page.getByText('Generate something')).toHaveCount(0);
+    await expect(page.getByText('Podcast episode')).toHaveCount(0);
+    expect(provisionApi.listCalls).toBe(0);
+    expect(provisionApi.createCalls).toBe(0);
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
+  test('podcasts hidden: a ?menu=generate deep link opens only the topic', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await hidePodcasts(page);
+
+    await page.goto('/universe?topicId=lisbon&menu=generate');
+
+    await expect(page.getByLabel('Close details')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Podcast episode')).toHaveCount(0);
+    await expect(page.getByText('Generate something')).toHaveCount(0);
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
+  test('podcasts shown on web: the same deep link opens the generate menu', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+
+    await page.goto('/universe?topicId=lisbon&menu=generate');
+
+    await expect(page.getByText('Podcast episode')).toBeVisible({ timeout: 10_000 });
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
+  test('podcasts hidden: the podcast sign-in link shows the plain sign-in copy', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await hidePodcasts(page);
+
+    await page.goto('/auth?reason=podcast-generate');
+
+    await expect(page.getByText('Sign in with Google')).toBeVisible();
+    await expect(page.getByText('Sign in to generate this podcast')).toHaveCount(0);
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
+  test('podcasts shown on web: the server decides, and its 403 reads clearly', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    // No client entitlement: on web the app no longer refuses on its own, so
+    // an allow-listed user can generate and anyone else sees the server's 403.
+    await primeSignedInSession(page, '/universe');
+    const provisionApi = await mockProvisionApi(page, {
+      createSequence: [{ body: { detail: 'podcast_entitlement_required' }, status: 403 }],
+      initialPodcasts: [],
+      universeResponse: LIVE_UNIVERSE_RESPONSE,
+    });
+
+    await expect(page.getByText('Loading your universe…')).toHaveCount(0, { timeout: 10_000 });
+    await page.getByLabel('Search memories').click();
+    await page.getByPlaceholder('Search places, people, feelings').fill('Mom');
+    await page.getByRole('button', { name: 'Open topic Mom from search' }).click();
+    await page.getByText('Generate something').click();
+    await clickGenerationAction(page, 'Podcast episode');
+
+    await expect(page.getByText('Podcasts are not available for your account yet.')).toBeVisible();
+    expect(provisionApi.createCalls).toBe(1);
+
+    await finalizeDiagnostics({
+      allowedDiagnostics: [FORBIDDEN_403_PATTERN],
+      requiredDiagnostics: [FORBIDDEN_403_PATTERN],
     });
   });
 });
@@ -676,6 +777,107 @@ test.describe('browser-safe record route parity', () => {
     });
   });
 
+  test('recording limit /record shows the time left while recording', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await mockBrowserRecording(page);
+    await primeSignedInSession(page, '/record');
+    await mockProvisionApi(page, {
+      initialPodcasts: [],
+      universeResponse: LIVE_UNIVERSE_RESPONSE,
+    });
+
+    await page.getByLabel('Start recording').click();
+    await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible({ timeout: 10_000 });
+
+    const remaining = page.getByText(/^\d+:\d{2} left$/);
+    await expect(remaining).toBeVisible();
+    const [minutes, seconds] = ((await remaining.textContent()) ?? '').replace(' left', '').split(':').map(Number);
+    expect(minutes * 60 + seconds).toBeGreaterThan(0);
+    expect(minutes * 60 + seconds).toBeLessThanOrEqual(LIMIT_SECONDS);
+
+    await page.getByRole('button', { name: 'Pause' }).click();
+    await expect(page.getByText(/^\d+:\d{2} left$/)).toBeVisible();
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
+  test('recording limit /record stops capture at the limit and still sends', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await page.clock.install();
+    await mockBrowserRecording(page);
+    await primeSignedInSession(page, '/record');
+    await mockProvisionApi(page, {
+      initialPodcasts: [],
+      universeResponse: LIVE_UNIVERSE_RESPONSE,
+    });
+    const ingest = await mockIngestApi(page);
+
+    await page.getByLabel('Start recording').click();
+    await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible({ timeout: 10_000 });
+
+    await page.clock.fastForward(LIMIT_SECONDS * 1000);
+
+    await expect(page.getByText('Limit reached').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(LIMIT_MESSAGE).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Resume' })).toBeDisabled();
+    await expect(page.getByLabel('Send recording')).toBeEnabled();
+
+    await page.getByLabel('Send recording').click();
+    await page.clock.runFor(1_000);
+    await expect(page.getByText('Saved').first()).toBeVisible({ timeout: 10_000 });
+    expect(ingest.calls).toBe(1);
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
+  test('recording limit /record shows the limit message when ingest answers 413', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await mockBrowserRecording(page);
+    await primeSignedInSession(page, '/record');
+    await mockProvisionApi(page, {
+      initialPodcasts: [],
+      universeResponse: LIVE_UNIVERSE_RESPONSE,
+    });
+    await page.route('**/ingest', async (route) => {
+      await route.fulfill({ body: 'Request Entity Too Large', contentType: 'text/plain', status: 413 });
+    });
+
+    await page.getByLabel('Start recording').click();
+    await expect(page.getByLabel('Send recording')).toBeEnabled({ timeout: 10_000 });
+    await page.getByLabel('Send recording').click();
+
+    await expect(page.getByText('Limit reached').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(LIMIT_MESSAGE).first()).toBeVisible();
+    // Sending the same file again would be refused the same way: no retry.
+    await expect(page.getByLabel('Retry send')).toBeDisabled();
+
+    await finalizeDiagnostics({
+      allowedDiagnostics: [STATUS_413_PATTERN],
+      requiredDiagnostics: [STATUS_413_PATTERN],
+    });
+  });
+
+  test('recording limit /record refuses an oversized file before upload', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await mockBrowserRecording(page, { blobBytes: 3_600_001 });
+    await primeSignedInSession(page, '/record');
+    await mockProvisionApi(page, {
+      initialPodcasts: [],
+      universeResponse: LIVE_UNIVERSE_RESPONSE,
+    });
+    const ingest = await mockIngestApi(page);
+
+    await page.getByLabel('Start recording').click();
+    await expect(page.getByLabel('Send recording')).toBeEnabled({ timeout: 10_000 });
+    await page.getByLabel('Send recording').click();
+
+    await expect(page.getByText('Limit reached').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(LIMIT_MESSAGE).first()).toBeVisible();
+    expect(ingest.calls).toBe(0);
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
   test('podcast generation stays blocked while signed out and test auth bypass returns to the generation menu', async ({ page }, testInfo) => {
     const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
     const provisionApi = await mockProvisionApi(page, {
@@ -750,8 +952,8 @@ test.describe('browser-safe record route parity', () => {
   });
 });
 
-async function mockBrowserRecording(page: Page) {
-  await page.addInitScript(() => {
+async function mockBrowserRecording(page: Page, { blobBytes }: { blobBytes?: number } = {}) {
+  await page.addInitScript(({ blobBytes }) => {
     class FakeTrack {
       enabled = true;
       kind = 'audio';
@@ -864,7 +1066,8 @@ async function mockBrowserRecording(page: Page) {
 
       stop() {
         this.state = 'inactive';
-        this.emit('dataavailable', { data: new Blob(['mock-audio'], { type: 'audio/webm' }) });
+        const audio = blobBytes ? new Uint8Array(blobBytes) : 'mock-audio';
+        this.emit('dataavailable', { data: new Blob([audio], { type: 'audio/webm' }) });
         this.emit('stop', new Event('stop'));
       }
 
@@ -879,7 +1082,7 @@ async function mockBrowserRecording(page: Page) {
       configurable: true,
       value: FakeMediaRecorder,
     });
-  });
+  }, { blobBytes });
 }
 
 async function mockIngestApi(page: Page) {
@@ -1005,6 +1208,12 @@ async function expectRecordRoute(page: Page) {
   await expect(page.getByLabel('Search memories')).toBeHidden();
 }
 
+async function hidePodcasts(page: Page) {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('applepie.test.podcastsAvailable', 'false');
+  });
+}
+
 async function mockProvisionApi(
   page: Page,
   options: {
@@ -1018,6 +1227,7 @@ async function mockProvisionApi(
   const callCounts = {
     createCalls: 0,
     detailCalls: 0,
+    listCalls: 0,
   };
   let createIndex = 0;
   let detailIndex = 0;
@@ -1037,6 +1247,7 @@ async function mockProvisionApi(
     const method = route.request().method();
 
     if (method === 'GET') {
+      callCounts.listCalls += 1;
       await fulfillJson(route, 200, options.initialPodcasts);
       return;
     }

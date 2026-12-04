@@ -82,6 +82,19 @@ test.describe('account display-name editing', () => {
     await expect(page).toHaveURL(/\/account$/);
     await expect(page.getByPlaceholder('Add your display name')).toBeVisible();
   });
+
+  test('podcasts hidden: /account drops the subscription card and Restore purchases', async ({ page }) => {
+    // podcast_generation is the only subscription, so the native store build
+    // (rendered here through the dev-only override) shows identity and sign-out only.
+    await page.addInitScript(() => {
+      window.localStorage.setItem('applepie.test.podcastsAvailable', 'false');
+    });
+    await primeSignedInSession(page, '/account');
+
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Restore purchases' })).toHaveCount(0);
+    await expect(page.getByText('Subscription', { exact: true })).toHaveCount(0);
+  });
 });
 
 function readReturnToFromUrl(url: string) {
