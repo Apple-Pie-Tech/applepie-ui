@@ -302,6 +302,71 @@ test.describe('non-microphone universe verification', () => {
   });
 });
 
+/**
+ * Every podcast entry point hangs off podcastsAvailable() in src/lib/revenuecat.ts:
+ * false on native store builds, true on web. The browser suite renders the
+ * native store behaviour through its dev-only override.
+ */
+test.describe('podcast entry points', () => {
+  test('podcasts hidden: a signed-in topic sheet has no generate button and no podcast fetch', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await hidePodcasts(page);
+    const provisionApi = await mockProvisionApi(page, {
+      initialPodcasts: [],
+      universeResponse: LIVE_UNIVERSE_RESPONSE,
+    });
+    await primeSignedInSession(page, '/universe', { entitled: true });
+
+    await expect(page.getByText('Loading your universe…')).toHaveCount(0, { timeout: 10_000 });
+    await page.getByLabel('Search memories').click();
+    await page.getByPlaceholder('Search places, people, feelings').fill('Mom');
+    await page.getByRole('button', { name: 'Open topic Mom from search' }).click();
+
+    await expect(page.getByLabel('Close details')).toBeVisible();
+    await expect(page.getByText('Generate something')).toHaveCount(0);
+    await expect(page.getByText('Podcast episode')).toHaveCount(0);
+    expect(provisionApi.listCalls).toBe(0);
+    expect(provisionApi.createCalls).toBe(0);
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
+  test('podcasts hidden: a ?menu=generate deep link opens only the topic', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await hidePodcasts(page);
+
+    await page.goto('/universe?topicId=lisbon&menu=generate');
+
+    await expect(page.getByLabel('Close details')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Podcast episode')).toHaveCount(0);
+    await expect(page.getByText('Generate something')).toHaveCount(0);
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
+  test('podcasts shown on web: the same deep link opens the generate menu', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+
+    await page.goto('/universe?topicId=lisbon&menu=generate');
+
+    await expect(page.getByText('Podcast episode')).toBeVisible({ timeout: 10_000 });
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
+  test('podcasts hidden: the podcast sign-in link shows the plain sign-in copy', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await hidePodcasts(page);
+
+    await page.goto('/auth?reason=podcast-generate');
+
+    await expect(page.getByText('Sign in with Google')).toBeVisible();
+    await expect(page.getByText('Sign in to generate this podcast')).toHaveCount(0);
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+});
+
 test.describe('universe interaction parity', () => {
   test('topic parity /universe search results and topic labels stay browser-safe on web', async ({ page }, testInfo) => {
     const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
@@ -1115,6 +1180,12 @@ async function expectRecordRoute(page: Page) {
   await expect(page.getByLabel('Search memories')).toBeHidden();
 }
 
+async function hidePodcasts(page: Page) {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('applepie.test.podcastsAvailable', 'false');
+  });
+}
+
 async function mockProvisionApi(
   page: Page,
   options: {
@@ -1128,6 +1199,7 @@ async function mockProvisionApi(
   const callCounts = {
     createCalls: 0,
     detailCalls: 0,
+    listCalls: 0,
   };
   let createIndex = 0;
   let detailIndex = 0;
@@ -1147,6 +1219,7 @@ async function mockProvisionApi(
     const method = route.request().method();
 
     if (method === 'GET') {
+      callCounts.listCalls += 1;
       await fulfillJson(route, 200, options.initialPodcasts);
       return;
     }

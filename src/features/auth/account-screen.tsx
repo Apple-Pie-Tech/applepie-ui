@@ -15,7 +15,7 @@ import {
 import { Fonts, Spacing } from '@/constants/theme';
 import { buildAuthHref, isAuthSessionUnavailableError } from '@/features/auth/auth-flow';
 import { useAuth } from '@/features/auth/auth-state';
-import { getRevenueCatEntitlementState, restoreRevenueCatPurchases } from '@/lib/revenuecat';
+import { getRevenueCatEntitlementState, podcastsAvailable, restoreRevenueCatPurchases } from '@/lib/revenuecat';
 
 const SPACE = '#03050c';
 const PANEL = 'rgba(8, 12, 23, 0.94)';
@@ -67,6 +67,9 @@ export function AccountScreen() {
     }),
     [],
   );
+  // The only subscription is podcast_generation: while podcasts are hidden
+  // (native store builds) the subscription card and Restore purchases go too.
+  const [showSubscription] = useState(podcastsAvailable);
   const subscriptionLabel = useMemo(() => {
     if (Platform.OS === 'web') {
       return 'Subscription sync is available in native builds.';
@@ -203,9 +206,13 @@ export function AccountScreen() {
           <Text style={styles.kicker}>Account</Text>
           <Text style={styles.title}>{isAuthenticated ? 'Signed in' : 'Sign in to manage access'}</Text>
           <Text style={styles.description}>
-            {isAuthenticated
-              ? 'Check your identity, entitlement state, and purchase recovery from the same shell.'
-              : 'Use Google to view subscription status, restore purchases, and sign out later.'}
+            {!showSubscription
+              ? isAuthenticated
+                ? 'Check who you are signed in as, or sign out.'
+                : 'Use Google to sign in, and sign out later.'
+              : isAuthenticated
+                ? 'Check your identity, entitlement state, and purchase recovery from the same shell.'
+                : 'Use Google to view subscription status, restore purchases, and sign out later.'}
           </Text>
 
           {isAuthenticated ? (
@@ -280,28 +287,32 @@ export function AccountScreen() {
                 <InfoRow label="User ID" mono value={user?.id ?? 'Unavailable'} />
               </View>
 
-              <View style={styles.card}>
-                <InfoRow label="Subscription" value={subscriptionLabel} />
-                <InfoRow
-                  label="Entitlements"
-                  mono
-                  value={activeEntitlements.length > 0 ? activeEntitlements.join(', ') : 'None active'}
-                />
-                {Platform.OS === 'web' ? (
-                  <Text style={styles.meta}>Restore purchases is only available in native builds.</Text>
-                ) : null}
-              </View>
+              {showSubscription && (
+                <View style={styles.card}>
+                  <InfoRow label="Subscription" value={subscriptionLabel} />
+                  <InfoRow
+                    label="Entitlements"
+                    mono
+                    value={activeEntitlements.length > 0 ? activeEntitlements.join(', ') : 'None active'}
+                  />
+                  {Platform.OS === 'web' ? (
+                    <Text style={styles.meta}>Restore purchases is only available in native builds.</Text>
+                  ) : null}
+                </View>
+              )}
 
               <View style={styles.actionsRow}>
-                <ActionButton
-                  disabled={actionState !== 'idle' || isSaving || Platform.OS === 'web'}
-                  label="Restore purchases"
-                  loading={actionState === 'restoring'}
-                  onPress={() => {
-                    void handleRestore();
-                  }}
-                  variant="secondary"
-                />
+                {showSubscription && (
+                  <ActionButton
+                    disabled={actionState !== 'idle' || isSaving || Platform.OS === 'web'}
+                    label="Restore purchases"
+                    loading={actionState === 'restoring'}
+                    onPress={() => {
+                      void handleRestore();
+                    }}
+                    variant="secondary"
+                  />
+                )}
                 <ActionButton
                   disabled={actionState !== 'idle' || isSaving}
                   label="Sign out"

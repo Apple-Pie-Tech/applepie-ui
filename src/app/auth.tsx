@@ -15,6 +15,7 @@ import {
 import { Fonts, Spacing } from '@/constants/theme';
 import { normalizeReturnTo, readSearchParam, type AuthReason } from '@/features/auth/auth-flow';
 import { useAuth } from '@/features/auth/auth-state';
+import { podcastsAvailable } from '@/lib/revenuecat';
 import { supabase } from '@/lib/supabase';
 
 const SPACE = '#03050c';
@@ -47,7 +48,9 @@ export default function AuthScreen() {
   const callbackUrl = Linking.useLinkingURL();
 
   const returnTo = normalizeReturnTo(params.returnTo);
-  const reason = readSearchParam(params.reason) as AuthReason | undefined;
+  const requestedReason = readSearchParam(params.reason) as AuthReason | undefined;
+  // A podcast sign-in link falls back to the plain copy while podcasts are hidden.
+  const reason = requestedReason === 'podcast-generate' && !podcastsAvailable() ? undefined : requestedReason;
   const title = useMemo(() => getTitle(reason), [reason]);
   const description = useMemo(() => getDescription(reason), [reason]);
   const returnLabel = useMemo(() => getReturnLabel(returnTo), [returnTo]);
