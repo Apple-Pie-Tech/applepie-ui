@@ -33,6 +33,8 @@ yarn-error.*
 # local env files
 .env
 .env*.local
+# Dev-variant backend values, loaded by `npm run android:dev`.
+.env.dev
 
 # typescript
 *.tsbuildinfo
