@@ -1,8 +1,4 @@
-import {
-  RecordingPresets,
-  useAudioRecorder,
-  useAudioRecorderState,
-} from 'expo-audio';
+import { useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import React, {
   createContext,
   useCallback,
@@ -24,6 +20,7 @@ import {
   getRecordingCapabilityError,
   toRecordingCapabilityError,
 } from './recording-capability';
+import { SPEECH_RECORDING_PRESET } from './speech-recording-preset';
 
 export type RecordingStatus = 'idle' | 'recording' | 'paused' | 'sending' | 'sent' | 'error';
 
@@ -53,7 +50,7 @@ const RecordingContext = createContext<RecordingContextValue | null>(null);
 
 export function RecordingProvider({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, user } = useAuth();
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorder = useAudioRecorder(SPEECH_RECORDING_PRESET);
   const recorderState = useAudioRecorderState(recorder, 250);
 
   const [status, setStatus] = useState<RecordingStatus>('idle');
