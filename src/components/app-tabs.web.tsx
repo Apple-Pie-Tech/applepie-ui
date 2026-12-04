@@ -201,8 +201,21 @@ function TabPill({ accessibilityLabel, icon, isFocused, ...rest }: TabPillProps)
 function RecordingControls() {
   const router = useRouter();
   const { isAuthenticated } = useAuth();
-  const { cancel, elapsedSeconds, ingestError, lastRecording, pause, resume, send, start, status, statusLabel } =
-    useRecording();
+  const {
+    cancel,
+    elapsedSeconds,
+    ingestError,
+    lastRecording,
+    limitReached,
+    notice,
+    pause,
+    remainingSeconds,
+    resume,
+    send,
+    start,
+    status,
+    statusLabel,
+  } = useRecording();
   const pulse = useRef(new Animated.Value(0)).current;
   const isRecording = status === 'recording';
   const isPaused = status === 'paused';
@@ -284,14 +297,20 @@ function RecordingControls() {
       <View style={styles.timerStack}>
         <Text style={styles.timer}>{formatElapsed(elapsedSeconds)}</Text>
         {statusLabel ? <Text style={[styles.timerStatus, hasError && styles.timerStatusError]}>{statusLabel}</Text> : null}
+        {canFinish && !statusLabel ? <Text style={styles.timerStatus}>{formatElapsed(remainingSeconds)} left</Text> : null}
         {hasError && ingestError ? (
           <Text numberOfLines={3} style={styles.timerErrorDetail}>
             {ingestError}
+          </Text>
+        ) : notice ? (
+          <Text numberOfLines={3} style={styles.timerErrorDetail}>
+            {notice}
           </Text>
         ) : null}
       </View>
       <RoundButton
         accessibilityLabel={primaryLabel}
+        disabled={limitReached}
         icon={primaryIcon}
         onPress={togglePrimary}
         primary

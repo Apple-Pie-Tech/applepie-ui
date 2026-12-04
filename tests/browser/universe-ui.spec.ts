@@ -1,5 +1,10 @@
 import { expect, Page, Route, TestInfo, test } from '@playwright/test';
 
+import {
+  maxRecordingSecondsFor,
+  recordingLimitMessage,
+  SPEECH_BITS_PER_SECOND,
+} from '../../src/features/recording/recording-limits';
 import { primeSignedInSession } from './helpers/auth';
 
 const LIVE_UNIVERSE_RESPONSE = {
@@ -47,6 +52,9 @@ const PODCAST_COLLECTION_REQUEST_PATTERN = /\[requestfailed\] GET .*\/podcasts\b
 const PODCAST_DETAIL_REQUEST_PATTERN = /\[requestfailed\] GET .*\/podcasts\/[^\s]+/i;
 const UNIVERSE_REQUEST_PATTERN = /\[requestfailed\] GET .*\/universe\b/i;
 const INGEST_REQUEST_PATTERN = /\[requestfailed\] POST .*\/ingest\b/i;
+const STATUS_413_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 413/i;
+const LIMIT_SECONDS = maxRecordingSecondsFor(SPEECH_BITS_PER_SECOND);
+const LIMIT_MESSAGE = recordingLimitMessage(LIMIT_SECONDS);
 const OUTAGE_503_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 503/i;
 const UNMATCHED_404_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 404/i;
 
@@ -676,6 +684,107 @@ test.describe('browser-safe record route parity', () => {
     });
   });
 
+  test('recording limit /record shows the time left while recording', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await mockBrowserRecording(page);
+    await primeSignedInSession(page, '/record');
+    await mockProvisionApi(page, {
+      initialPodcasts: [],
+      universeResponse: LIVE_UNIVERSE_RESPONSE,
+    });
+
+    await page.getByLabel('Start recording').click();
+    await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible({ timeout: 10_000 });
+
+    const remaining = page.getByText(/^\d+:\d{2} left$/);
+    await expect(remaining).toBeVisible();
+    const [minutes, seconds] = ((await remaining.textContent()) ?? '').replace(' left', '').split(':').map(Number);
+    expect(minutes * 60 + seconds).toBeGreaterThan(0);
+    expect(minutes * 60 + seconds).toBeLessThanOrEqual(LIMIT_SECONDS);
+
+    await page.getByRole('button', { name: 'Pause' }).click();
+    await expect(page.getByText(/^\d+:\d{2} left$/)).toBeVisible();
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
+  test('recording limit /record stops capture at the limit and still sends', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await page.clock.install();
+    await mockBrowserRecording(page);
+    await primeSignedInSession(page, '/record');
+    await mockProvisionApi(page, {
+      initialPodcasts: [],
+      universeResponse: LIVE_UNIVERSE_RESPONSE,
+    });
+    const ingest = await mockIngestApi(page);
+
+    await page.getByLabel('Start recording').click();
+    await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible({ timeout: 10_000 });
+
+    await page.clock.fastForward(LIMIT_SECONDS * 1000);
+
+    await expect(page.getByText('Limit reached').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(LIMIT_MESSAGE).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Resume' })).toBeDisabled();
+    await expect(page.getByLabel('Send recording')).toBeEnabled();
+
+    await page.getByLabel('Send recording').click();
+    await page.clock.runFor(1_000);
+    await expect(page.getByText('Saved').first()).toBeVisible({ timeout: 10_000 });
+    expect(ingest.calls).toBe(1);
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
+  test('recording limit /record shows the limit message when ingest answers 413', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await mockBrowserRecording(page);
+    await primeSignedInSession(page, '/record');
+    await mockProvisionApi(page, {
+      initialPodcasts: [],
+      universeResponse: LIVE_UNIVERSE_RESPONSE,
+    });
+    await page.route('**/ingest', async (route) => {
+      await route.fulfill({ body: 'Request Entity Too Large', contentType: 'text/plain', status: 413 });
+    });
+
+    await page.getByLabel('Start recording').click();
+    await expect(page.getByLabel('Send recording')).toBeEnabled({ timeout: 10_000 });
+    await page.getByLabel('Send recording').click();
+
+    await expect(page.getByText('Limit reached').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(LIMIT_MESSAGE).first()).toBeVisible();
+    // Sending the same file again would be refused the same way: no retry.
+    await expect(page.getByLabel('Retry send')).toBeDisabled();
+
+    await finalizeDiagnostics({
+      allowedDiagnostics: [STATUS_413_PATTERN],
+      requiredDiagnostics: [STATUS_413_PATTERN],
+    });
+  });
+
+  test('recording limit /record refuses an oversized file before upload', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await mockBrowserRecording(page, { blobBytes: 3_600_001 });
+    await primeSignedInSession(page, '/record');
+    await mockProvisionApi(page, {
+      initialPodcasts: [],
+      universeResponse: LIVE_UNIVERSE_RESPONSE,
+    });
+    const ingest = await mockIngestApi(page);
+
+    await page.getByLabel('Start recording').click();
+    await expect(page.getByLabel('Send recording')).toBeEnabled({ timeout: 10_000 });
+    await page.getByLabel('Send recording').click();
+
+    await expect(page.getByText('Limit reached').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(LIMIT_MESSAGE).first()).toBeVisible();
+    expect(ingest.calls).toBe(0);
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
   test('podcast generation stays blocked while signed out and test auth bypass returns to the generation menu', async ({ page }, testInfo) => {
     const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
     const provisionApi = await mockProvisionApi(page, {
@@ -750,8 +859,8 @@ test.describe('browser-safe record route parity', () => {
   });
 });
 
-async function mockBrowserRecording(page: Page) {
-  await page.addInitScript(() => {
+async function mockBrowserRecording(page: Page, { blobBytes }: { blobBytes?: number } = {}) {
+  await page.addInitScript(({ blobBytes }) => {
     class FakeTrack {
       enabled = true;
       kind = 'audio';
@@ -864,7 +973,8 @@ async function mockBrowserRecording(page: Page) {
 
       stop() {
         this.state = 'inactive';
-        this.emit('dataavailable', { data: new Blob(['mock-audio'], { type: 'audio/webm' }) });
+        const audio = blobBytes ? new Uint8Array(blobBytes) : 'mock-audio';
+        this.emit('dataavailable', { data: new Blob([audio], { type: 'audio/webm' }) });
         this.emit('stop', new Event('stop'));
       }
 
@@ -879,7 +989,7 @@ async function mockBrowserRecording(page: Page) {
       configurable: true,
       value: FakeMediaRecorder,
     });
-  });
+  }, { blobBytes });
 }
 
 async function mockIngestApi(page: Page) {
