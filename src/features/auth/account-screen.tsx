@@ -70,7 +70,7 @@ export function AccountScreen() {
   );
   // The only subscription is podcast_generation: while podcasts are hidden
   // (native store builds) the subscription card and Restore purchases go too.
-  const [showSubscription] = useState(podcastsAvailable);
+  const showSubscription = podcastsAvailable();
   const subscriptionLabel = useMemo(() => {
     if (Platform.OS === 'web') {
       return 'Subscription sync is available in native builds.';

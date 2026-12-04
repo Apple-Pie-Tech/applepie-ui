@@ -342,7 +342,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
   const params = useLocalSearchParams<{ menu?: string | string[]; topicId?: string | string[] }>();
   const { isAuthenticated, isSessionResolved, user } = useAuth();
   // Fixed for the session: false on native store builds, true on web.
-  const [showPodcasts] = useState(podcastsAvailable);
+  const showPodcasts = podcastsAvailable();
   const userId = user?.id ?? null;
   const recording = useRecording();
   const webDockBottomOffset = Math.max(insets.bottom + 12, 22);
