@@ -103,6 +103,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       // Excludes SecureStore's entries from Android Auto Backup: they are
       // encrypted with a device-bound key and cannot be read after a restore.
       'expo-secure-store',
+      // Release builds are signed with the upload keystore from the environment,
+      // never the debug key; see docs/android-release.md.
+      './plugins/with-release-signing',
     ],
     experiments: {
       typedRoutes: true,
