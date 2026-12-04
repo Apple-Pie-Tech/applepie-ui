@@ -1,6 +1,6 @@
 name: CI
 
-# The test suite: lint, typecheck, the native JS bundles and the Playwright
+# The test suite: lint, typecheck, unit tests, the native JS bundles and the Playwright
 # browser suite.
 #
 # Also the deploy gate. deploy-frontend.yml calls this workflow with
@@ -70,6 +70,11 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+      - name: Unit tests
+        # node's built-in runner with its TypeScript type stripping: no test
+        # framework to install. Only for modules free of React Native imports.
+        run: npm run test:unit
 
       - name: Bundle for Android and iOS
         # The browser suite only bundles for web, so a native-only break (an
