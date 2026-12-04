@@ -5,8 +5,17 @@
 // JWTs plus the user object) is usually larger than that, so each value is
 // split into chunks under the byte limit:
 //
-//   <key>.n  -> number of chunks
-//   <key>.0  -> first chunk, <key>.1 -> second chunk, ...
+//   <key>.n    -> manifest "<generation>:<count>", e.g. "a:3"
+//   <key>.a.0  -> first chunk of generation a, <key>.a.1 -> second, ...
+//
+// An overwrite writes the new value's chunks under the other generation
+// (a <-> b) and only then rewrites the manifest, so the manifest always names
+// a complete set of chunks: if the app dies mid-write, the previous value is
+// still read back intact. The old generation is deleted after the flip.
+//
+// Values written before generations existed have a bare count as manifest and
+// chunks at <key>.0, <key>.1, ...; they are still read, and replaced on the
+// next write.
 //
 // Installs that stored the session in AsyncStorage keep it: the first read
 // that finds no secure value moves the legacy value across and deletes it.
@@ -36,18 +45,25 @@ export function createChunkedSecureStorage({
   legacy?: KeyValueStore;
   secure: KeyValueStore;
 }): KeyValueStore {
+  async function readManifest(baseKey: string) {
+    return parseManifest(await secure.getItem(manifestKey(baseKey)));
+  }
+
   async function readSecure(key: string) {
     const baseKey = sanitizeSecureStoreKey(key);
-    const count = parseChunkCount(await secure.getItem(countKey(baseKey)));
+    const manifest = await readManifest(baseKey);
 
-    if (count === null) {
+    if (manifest === null) {
       return null;
     }
 
-    const chunks = await Promise.all(range(count).map((index) => secure.getItem(chunkKey(baseKey, index))));
+    const chunks = await Promise.all(
+      range(manifest.count).map((index) => secure.getItem(chunkKey(baseKey, manifest.generation, index))),
+    );
 
-    // A missing chunk means an interrupted write; a partial session is worse
-    // than none, because Supabase would fail to parse it.
+    // Writes never leave the manifest pointing at missing chunks, so a gap
+    // means the store lost entries; a partial session is worse than none,
+    // because Supabase would fail to parse it.
     if (chunks.some((chunk) => chunk === null)) {
       return null;
     }
@@ -57,17 +73,20 @@ export function createChunkedSecureStorage({
 
   async function writeSecure(key: string, value: string) {
     const baseKey = sanitizeSecureStoreKey(key);
-    const previousCount = parseChunkCount(await secure.getItem(countKey(baseKey))) ?? 0;
+    const previous = await readManifest(baseKey);
+    const generation = previous?.generation === 'a' ? 'b' : 'a';
     const chunks = splitByUtf8Bytes(value, chunkByteLimit);
 
-    await Promise.all(chunks.map((chunk, index) => secure.setItem(chunkKey(baseKey, index), chunk)));
-    await secure.setItem(countKey(baseKey), String(chunks.length));
-    await deleteChunks(baseKey, chunks.length, previousCount);
+    await Promise.all(chunks.map((chunk, index) => secure.setItem(chunkKey(baseKey, generation, index), chunk)));
+    await secure.setItem(manifestKey(baseKey), `${generation}:${chunks.length}`);
+
+    if (previous) {
+      await deleteChunks(baseKey, previous);
+    }
   }
 
-  async function deleteChunks(baseKey: string, from: number, to: number) {
-    const stale = range(Math.max(0, to - from)).map((offset) => chunkKey(baseKey, from + offset));
-    await Promise.all(stale.map((staleKey) => secure.removeItem(staleKey)));
+  async function deleteChunks(baseKey: string, { count, generation }: Manifest) {
+    await Promise.all(range(count).map((index) => secure.removeItem(chunkKey(baseKey, generation, index))));
   }
 
   async function migrateFromLegacy(key: string) {
@@ -100,30 +119,40 @@ export function createChunkedSecureStorage({
     },
     async removeItem(key) {
       const baseKey = sanitizeSecureStoreKey(key);
-      const count = parseChunkCount(await secure.getItem(countKey(baseKey))) ?? 0;
+      const manifest = await readManifest(baseKey);
 
-      await deleteChunks(baseKey, 0, count);
-      await secure.removeItem(countKey(baseKey));
+      // Manifest first: once it is gone the value reads as absent, whatever
+      // happens to the chunk deletes.
+      await secure.removeItem(manifestKey(baseKey));
+      if (manifest) {
+        await deleteChunks(baseKey, manifest);
+      }
       await legacy?.removeItem(key);
     },
     setItem: writeSecure,
   };
 }
 
-function countKey(baseKey: string) {
+// null generation: the original layout, chunks directly under <key>.<index>.
+type Generation = 'a' | 'b' | null;
+type Manifest = { count: number; generation: Generation };
+
+function manifestKey(baseKey: string) {
   return `${baseKey}.n`;
 }
 
-function chunkKey(baseKey: string, index: number) {
-  return `${baseKey}.${index}`;
+function chunkKey(baseKey: string, generation: Generation, index: number) {
+  return generation === null ? `${baseKey}.${index}` : `${baseKey}.${generation}.${index}`;
 }
 
-function parseChunkCount(raw: string | null) {
-  if (raw === null || !/^\d+$/.test(raw)) {
+function parseManifest(raw: string | null): Manifest | null {
+  const match = raw === null ? null : /^(?:([ab]):)?(\d+)$/.exec(raw);
+
+  if (match === null) {
     return null;
   }
 
-  return Number(raw);
+  return { count: Number(match[2]), generation: (match[1] as 'a' | 'b' | undefined) ?? null };
 }
 
 function range(length: number) {

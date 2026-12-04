@@ -102,6 +102,49 @@ describe('createChunkedSecureStorage', () => {
     assert.equal(await storage.getItem(SESSION_KEY), null);
   });
 
+  it('keeps the previous value when an overwrite dies part-way through', async () => {
+    const secure = createMemoryStore();
+    const oldValue = 'o'.repeat(100);
+    await createChunkedSecureStorage({ chunkByteLimit: 16, secure: secure.store }).setItem(SESSION_KEY, oldValue);
+
+    // The app is killed after two of the new value's writes have landed.
+    let writesLeft = 2;
+    const dyingSecure: KeyValueStore = {
+      ...secure.store,
+      setItem: async (key, value) => {
+        if (writesLeft === 0) {
+          throw new Error('process killed');
+        }
+        writesLeft -= 1;
+        await secure.store.setItem(key, value);
+      },
+    };
+    await assert.rejects(
+      createChunkedSecureStorage({ chunkByteLimit: 16, secure: dyingSecure }).setItem(SESSION_KEY, 'n'.repeat(100)),
+    );
+
+    const restarted = createChunkedSecureStorage({ chunkByteLimit: 16, secure: secure.store });
+    assert.equal(await restarted.getItem(SESSION_KEY), oldValue);
+
+    await restarted.setItem(SESSION_KEY, 'after restart');
+    assert.equal(await restarted.getItem(SESSION_KEY), 'after restart');
+  });
+
+  it('reads and replaces a value written in the original count-only layout', async () => {
+    const { secure, storage } = setup();
+    secure.set(`${SESSION_KEY}.n`, '2');
+    secure.set(`${SESSION_KEY}.0`, 'first-');
+    secure.set(`${SESSION_KEY}.1`, 'second');
+
+    assert.equal(await storage.getItem(SESSION_KEY), 'first-second');
+
+    await storage.setItem(SESSION_KEY, 'new');
+    assert.equal(await storage.getItem(SESSION_KEY), 'new');
+    assert.equal(secure.has(`${SESSION_KEY}.0`), false);
+    assert.equal(secure.has(`${SESSION_KEY}.1`), false);
+    assert.equal(secure.size, 2, 'expected one chunk plus the manifest entry');
+  });
+
   it('keeps separate keys apart', async () => {
     const { storage } = setup();
 
