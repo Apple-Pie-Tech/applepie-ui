@@ -48,3 +48,7 @@ app-example
 # misc
 .playwright-mcp/
 *googleusercontent.com.json
+
+# Android release artifacts and the prod backend values for local release builds.
+/build-android
+.env.prod
