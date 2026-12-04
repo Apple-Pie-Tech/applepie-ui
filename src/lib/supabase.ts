@@ -19,6 +19,11 @@ export const supabase = createClient(supabaseUrl, supabasePublishableKey, {
   auth: {
     autoRefreshToken: true,
     detectSessionInUrl: false,
+    // Native sign-in uses PKCE: the code verifier is written to secure storage
+    // before the browser tab opens, so the exchange still works when Android
+    // kills the app while the tab is open and the deep link cold-starts it.
+    // Web keeps the implicit flow it has always used.
+    flowType: isWeb ? 'implicit' : 'pkce',
     storage: supabaseStorage,
     persistSession: true,
   },

@@ -1,3 +1,4 @@
+import type { Session } from '@supabase/supabase-js';
 import * as Linking from 'expo-linking';
 import type { Href } from 'expo-router';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -25,6 +26,12 @@ const ERROR = '#ffb4b4';
 
 WebBrowser.maybeCompleteAuthSession();
 
+// Each callback URL is exchanged at most once. On Android the redirect reaches
+// the app twice (as the openAuthSessionAsync result and as a Linking event), a
+// PKCE code is single-use, and useLinkingURL keeps returning the last URL after
+// a later sign-out. Module scope, so it outlives a remount of this screen.
+const callbackExchanges = new Map<string, Promise<Session | null>>();
+
 type GoogleAuthState = 'idle' | 'starting' | 'finishing';
 
 export default function AuthScreen() {
@@ -44,9 +51,14 @@ export default function AuthScreen() {
   const title = useMemo(() => getTitle(reason), [reason]);
   const description = useMemo(() => getDescription(reason), [reason]);
   const returnLabel = useMemo(() => getReturnLabel(returnTo), [returnTo]);
+  // 'auth', not '/auth': on native createURL turns a leading slash into an
+  // empty host (`applepieui:///auth`), which no redirect allow-list entry for
+  // `applepieui://auth` matches. The scheme comes from the embedded app config,
+  // so the dev variant gets `applepieui-dev://auth`. On web both forms resolve
+  // to `<origin>/auth`.
   const redirectTo = useMemo(
     () =>
-      Linking.createURL('/auth', {
+      Linking.createURL('auth', {
         queryParams: {
           reason,
           returnTo,
@@ -64,7 +76,10 @@ export default function AuthScreen() {
   }, [isAuthenticated, returnTo, router]);
 
   useEffect(() => {
-    if (!callbackUrl || !hasAuthCallbackParams(callbackUrl)) {
+    // Also the cold-start path: if Android killed the app while the browser tab
+    // was open, the deep link relaunches it straight onto this screen and the
+    // PKCE code verifier is read back from secure storage.
+    if (!callbackUrl || !hasAuthCallbackParams(callbackUrl) || callbackExchanges.has(callbackUrl)) {
       return;
     }
 
@@ -73,7 +88,7 @@ export default function AuthScreen() {
     setError(null);
     setMessage('Finishing your Google sign-in…');
 
-    void createSessionFromUrl(callbackUrl)
+    void createSessionFromUrlOnce(callbackUrl)
       .then((createdSession) => {
         if (cancelled) {
           return;
@@ -135,7 +150,7 @@ export default function AuthScreen() {
       try {
         setState('finishing');
         setMessage('Finishing your Google sign-in…');
-        const createdSession = await createSessionFromUrl(authResult.url);
+        const createdSession = await createSessionFromUrlOnce(authResult.url);
 
         if (createdSession) {
           setMessage('Signed in. Taking you back…');
@@ -211,6 +226,18 @@ export default function AuthScreen() {
       </View>
     </View>
   );
+}
+
+function createSessionFromUrlOnce(url: string) {
+  const existing = callbackExchanges.get(url);
+  if (existing) {
+    return existing;
+  }
+
+  const exchange = createSessionFromUrl(url);
+  callbackExchanges.set(url, exchange);
+
+  return exchange;
 }
 
 async function createSessionFromUrl(url: string) {
