@@ -361,6 +361,8 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
   const [showHint, setShowHint] = useState(true);
   const [mapState, setMapState] = useState<MapState>({ kind: 'loading' });
   const mapRequestIdRef = useRef(0);
+  const mapStateRef = useRef(mapState);
+  mapStateRef.current = mapState;
   const reauthPendingRef = useRef(false);
   const [podcastHydrationError, setPodcastHydrationError] = useState<string | null>(null);
   const [podcastJobsByLabel, setPodcastJobsByLabel] = useState<Record<string, ProvisionPodcastDetail>>({});
@@ -471,8 +473,10 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
   // Puts the map that belongs to `next` into the shared universe data, then
   // redraws. Loading leaves the data alone and draws nothing over it (see
   // isMapDrawn), so a refresh never flashes the sample or an empty map.
+  // `keepView` (a quiet refresh) leaves the selection, open menu and camera as
+  // they are, so a topic the user is looking at stays open.
   const showMapState = useCallback(
-    (next: MapState) => {
+    (next: MapState, { keepView = false }: { keepView?: boolean } = {}) => {
       if (next.kind === 'signed-out') {
         showSampleUniverseData();
       } else if (next.kind === 'loaded') {
@@ -483,6 +487,10 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
 
       setMapState(next);
       setDataVersion((current) => current + 1);
+      if (keepView) {
+        return;
+      }
+
       setSelected(null);
       setMenuOpen(false);
 
@@ -493,15 +501,20 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
     [setCameraState],
   );
 
-  const loadUniverse = useCallback(async () => {
+  // `quiet` refreshes a map that is already on screen: it stays drawn while the
+  // request runs, and a failed refresh leaves it there instead of an error.
+  const loadUniverse = useCallback(async ({ quiet = false }: { quiet?: boolean } = {}) => {
     const requestId = mapRequestIdRef.current + 1;
     mapRequestIdRef.current = requestId;
-    showMapState({ kind: 'loading' });
+    const keepsMapOnFailure = quiet && mapStateRef.current.kind === 'loaded';
+    if (!keepsMapOnFailure) {
+      showMapState({ kind: 'loading' });
+    }
 
     try {
       const response = await fetchUniverse();
       if (mapRequestIdRef.current === requestId) {
-        showMapState({ kind: 'loaded', universe: response });
+        showMapState({ kind: 'loaded', universe: response }, { keepView: keepsMapOnFailure });
       }
     } catch (error) {
       if (mapRequestIdRef.current !== requestId) {
@@ -523,7 +536,9 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
         return;
       }
 
-      showMapState(toFailedMapState(error));
+      if (!keepsMapOnFailure) {
+        showMapState(toFailedMapState(error));
+      }
     }
   }, [showMapState]);
 
@@ -552,6 +567,21 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
 
     void loadUniverse();
   }, [isRecordMode, isSessionResolved, loadUniverse, router, showMapState, userId]);
+
+  // Tabs stay mounted, so the map is otherwise loaded only once per sign-in.
+  // Arriving on it again (from the record screen or anywhere else) refreshes
+  // it, so memories recorded meanwhile show up. The first arrival is left to
+  // the load above.
+  const wasOnRouteRef = useRef(isOnRoute);
+  useEffect(() => {
+    const arrived = isOnRoute && !wasOnRouteRef.current;
+    wasOnRouteRef.current = isOnRoute;
+    if (!arrived || isRecordMode || !isSessionResolved || !userId) {
+      return;
+    }
+
+    void loadUniverse({ quiet: true });
+  }, [isOnRoute, isRecordMode, isSessionResolved, loadUniverse, userId]);
 
   useEffect(() => {
     // Podcasts belong to one user: a sign-out or user change discards them,
