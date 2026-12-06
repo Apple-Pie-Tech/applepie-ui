@@ -179,6 +179,28 @@ test.describe('browser navigation parity', () => {
     await finalizeDiagnostics({ failOnDiagnostics: true });
   });
 
+  test('mic fade plays on the map only when arriving from the record screen', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await mockProvisionApi(page, {
+      initialPodcasts: [],
+      universeResponse: LIVE_UNIVERSE_RESPONSE,
+    });
+
+    await page.goto('/account');
+    await expect(page).toHaveURL(/\/account$/);
+    await page.getByRole('tab', { name: 'Universe' }).click();
+    await expect(page).toHaveURL(/\/universe$/);
+    expect(await peakMicOpacity(page), 'Account -> Universe shows the map without the mic').toBe(0);
+
+    await page.getByRole('tab', { name: 'Record' }).click();
+    await expectRecordRoute(page);
+    await page.getByRole('tab', { name: 'Universe' }).click();
+    await expect(page).toHaveURL(/\/universe$/);
+    expect(await peakMicOpacity(page), 'Record -> Universe fades the mic out').toBeGreaterThan(0.3);
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
   test('refresh parity reloading either route preserves the URL and route-specific shell state', async ({ page }, testInfo) => {
     const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
     await mockProvisionApi(page, {
@@ -1218,6 +1240,35 @@ async function expectUniverseRoute(page: Page) {
   await expect(page.getByText('Loading your universe…')).toHaveCount(0, { timeout: 10_000 });
   await expect(page.getByText('Tap a glow to enter a topic')).toBeVisible();
   await expect(page.getByLabel('Search memories')).toBeVisible();
+}
+
+/**
+ * The highest opacity the map screen's mic node reaches over the next 500 ms.
+ * The record screen's own mic is in a hidden tab (no layout box), so only the
+ * visible map screen's mic is measured.
+ */
+async function peakMicOpacity(page: Page) {
+  return page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        let peak = 0;
+        const started = performance.now();
+        const sample = () => {
+          for (const button of Array.from(document.querySelectorAll<HTMLElement>('[aria-label="Start recording"]'))) {
+            const wrapper = button.parentElement;
+            if (wrapper && button.getClientRects().length > 0) {
+              peak = Math.max(peak, Number(getComputedStyle(wrapper).opacity));
+            }
+          }
+          if (performance.now() - started < 500) {
+            requestAnimationFrame(sample);
+          } else {
+            resolve(peak);
+          }
+        };
+        sample();
+      }),
+  );
 }
 
 async function expectRecordRoute(page: Page) {

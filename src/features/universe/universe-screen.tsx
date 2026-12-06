@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { usePreviousPathname } from '@/components/previous-pathname';
 import { BottomTabInset, MaxContentWidth } from '@/constants/theme';
 import {
   buildAuthHref,
@@ -46,6 +47,7 @@ import {
   universeData,
   UniverseCategory,
 } from './universe-data';
+import { shouldPlayMicFade, type UniverseMode } from './mic-transition';
 import { emptyMapMessage, isEmptyLoadedMap, isSampleMap, MapState, toFailedMapState } from './universe-state';
 
 type Camera = {
@@ -69,7 +71,6 @@ type GenerationAction = {
   pick: boolean;
 };
 
-type UniverseMode = 'universe' | 'record';
 
 const INITIAL_SCALE = 0.72;
 const MIN_SCALE = 0.54;
@@ -370,7 +371,10 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
   const layoutRef = useRef(layout);
   const animationRef = useRef<number | null>(null);
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const morphProgress = useRef(new Animated.Value(mode === 'record' ? 0 : 1)).current;
+  // 0 is the map, 1 the record screen's mic. The map screen starts on the mic
+  // and fades it out only when the user arrives from the record screen.
+  const playsMicFade = shouldPlayMicFade(mode, usePreviousPathname());
+  const morphProgress = useRef(new Animated.Value(playsMicFade ? 1 : 0)).current;
   const pathname = usePathname();
   const isOnRoute =
     (mode === 'record' && pathname === '/record') || (mode === 'universe' && pathname === '/universe');
@@ -433,6 +437,12 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
       return;
     }
 
+    if (!isRecordMode && !playsMicFade) {
+      morphProgress.stopAnimation();
+      morphProgress.setValue(0);
+      return;
+    }
+
     morphProgress.setValue(isRecordMode ? 0 : 1);
 
     const handle = requestAnimationFrame(() => {
@@ -445,7 +455,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
     });
 
     return () => cancelAnimationFrame(handle);
-  }, [isOnRoute, isRecordMode, morphProgress]);
+  }, [isOnRoute, isRecordMode, morphProgress, playsMicFade]);
 
   useEffect(() => {
     if (!isRecordMode) {
