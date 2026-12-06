@@ -116,6 +116,43 @@ test.describe('map states', () => {
     await expect(page.getByText('Sign in to see your universe')).toBeVisible();
   });
 
+  test('returning to the map reloads it, keeping the old map on screen until the new one arrives', async ({ page }) => {
+    const reply: UniverseReply = { body: USER_UNIVERSE, status: 200 };
+    const requests = await mockProvisionApi(page, reply);
+
+    await primeSignedInSession(page, '/universe');
+    await expectTopicSearchable(page, 'Kyoto');
+    const loadsBefore = requests.filter((request) => request.path === '/universe').length;
+
+    // A memory recorded meanwhile gave the user a new topic.
+    reply.body = {
+      edges: [],
+      points: [...USER_UNIVERSE.points, { id: 'point-garden-1', is_central: true, is_synthetic: false, label: 'Garden' }],
+    };
+    await page.getByRole('tab', { name: 'Account' }).click();
+    await page.getByRole('tab', { name: 'Universe' }).click();
+
+    await expectTopicSearchable(page, 'Garden');
+    expect(requests.filter((request) => request.path === '/universe').length).toBe(loadsBefore + 1);
+  });
+
+  test('a failed reload on return keeps the map that is already on screen', async ({ page }) => {
+    const reply: UniverseReply = { body: USER_UNIVERSE, status: 200 };
+    await mockProvisionApi(page, reply);
+
+    await primeSignedInSession(page, '/universe');
+    await expectTopicSearchable(page, 'Kyoto');
+
+    reply.status = 500;
+    reply.body = { detail: 'Mocked outage' };
+    await page.getByRole('tab', { name: 'Account' }).click();
+    await page.getByRole('tab', { name: 'Universe' }).click();
+
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByText(/Couldn’t load your universe/)).toHaveCount(0);
+    await expectTopicSearchable(page, 'Kyoto');
+  });
+
   test('signing out discards the user map and shows the sample map again', async ({ page }) => {
     const requests = await mockProvisionApi(page, { body: USER_UNIVERSE, status: 200 });
     await page.route('**/auth/v1/logout**', (route) => route.fulfill({ status: 204 }));
@@ -175,6 +212,7 @@ async function mockProvisionApi(page: Page, universe: UniverseReply) {
     await respond(route);
   };
 
+  // Read per request, so a test can change the reply mid-test.
   await page.route('**/universe', record((route) => fulfillJson(route, universe.status, universe.body)));
   await page.route('**/podcasts', record((route) => fulfillJson(route, 200, [])));
   await page.route('**/podcasts/*', record((route) => fulfillJson(route, 404, { detail: 'Not found' })));
