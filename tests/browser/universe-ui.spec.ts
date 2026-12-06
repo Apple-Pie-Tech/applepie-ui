@@ -830,6 +830,29 @@ test.describe('browser-safe record route parity', () => {
     await finalizeDiagnostics({ failOnDiagnostics: true });
   });
 
+  test('upload labels the recording from the recorder type, without codec parameters', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await mockBrowserRecording(page, { mimeType: 'audio/webm;codecs=opus' });
+    await primeSignedInSession(page, '/record');
+    await mockProvisionApi(page, {
+      initialPodcasts: [],
+      universeResponse: LIVE_UNIVERSE_RESPONSE,
+    });
+    const ingest = await mockIngestApi(page);
+
+    await page.getByLabel('Start recording').click();
+    await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible({ timeout: 10_000 });
+    await page.getByLabel('Send recording').click();
+    await expect(page.getByText('Saved').first()).toBeVisible({ timeout: 10_000 });
+
+    expect(ingest.calls).toBe(1);
+    expect(ingest.lastBody).toMatch(
+      /content-disposition: form-data; name="audio"; filename="recording-\d+\.webm"\r\ncontent-type: audio\/webm\r\n/i,
+    );
+
+    await finalizeDiagnostics({ failOnDiagnostics: true });
+  });
+
   test('recording limit /record shows the limit message when ingest answers 413', async ({ page }, testInfo) => {
     const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
     await mockBrowserRecording(page);
@@ -952,8 +975,11 @@ test.describe('browser-safe record route parity', () => {
   });
 });
 
-async function mockBrowserRecording(page: Page, { blobBytes }: { blobBytes?: number } = {}) {
-  await page.addInitScript(({ blobBytes }) => {
+async function mockBrowserRecording(
+  page: Page,
+  { blobBytes, mimeType = 'audio/webm' }: { blobBytes?: number; mimeType?: string } = {},
+) {
+  await page.addInitScript(({ blobBytes, mimeType }) => {
     class FakeTrack {
       enabled = true;
       kind = 'audio';
@@ -1067,7 +1093,7 @@ async function mockBrowserRecording(page: Page, { blobBytes }: { blobBytes?: num
       stop() {
         this.state = 'inactive';
         const audio = blobBytes ? new Uint8Array(blobBytes) : 'mock-audio';
-        this.emit('dataavailable', { data: new Blob([audio], { type: 'audio/webm' }) });
+        this.emit('dataavailable', { data: new Blob([audio], { type: mimeType }) });
         this.emit('stop', new Event('stop'));
       }
 
@@ -1082,14 +1108,15 @@ async function mockBrowserRecording(page: Page, { blobBytes }: { blobBytes?: num
       configurable: true,
       value: FakeMediaRecorder,
     });
-  }, { blobBytes });
+  }, { blobBytes, mimeType });
 }
 
 async function mockIngestApi(page: Page) {
-  const calls = { calls: 0 };
+  const calls = { calls: 0, lastBody: '' };
 
   await page.route('**/ingest', async (route) => {
     calls.calls += 1;
+    calls.lastBody = route.request().postDataBuffer()?.toString('latin1') ?? '';
     await pause(250);
     await fulfillJson(route, 200, {
       audio_url: 'https://example.com/audio.webm',
