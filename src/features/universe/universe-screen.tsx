@@ -46,7 +46,7 @@ import {
   universeData,
   UniverseCategory,
 } from './universe-data';
-import { isEmptyLoadedMap, isSampleMap, MapState, toFailedMapState } from './universe-state';
+import { emptyMapMessage, isEmptyLoadedMap, isSampleMap, MapState, toFailedMapState } from './universe-state';
 
 type Camera = {
   x: number;
@@ -1365,9 +1365,9 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
           </View>
         )}
 
-        {!isRecordMode && isEmptyLoadedMap(mapState) && (
+        {!isRecordMode && mapState.kind === 'loaded' && isEmptyLoadedMap(mapState) && (
           <View pointerEvents="none" style={[styles.hint, { bottom: navigationInset + 88 }]}> 
-            <Text style={styles.hintText}>No memories yet. Record one to start your map.</Text>
+            <Text style={styles.hintText}>{emptyMapMessage(mapState.universe)}</Text>
           </View>
         )}
 

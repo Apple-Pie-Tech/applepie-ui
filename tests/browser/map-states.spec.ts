@@ -64,7 +64,17 @@ test.describe('map states', () => {
     }
   });
 
+  test('an empty map shows how many memories and topics are stored', async ({ page }) => {
+    await mockProvisionApi(page, { body: { ...EMPTY_UNIVERSE, memory_count: 1, topic_count: 0 }, status: 200 });
+
+    await primeSignedInSession(page, '/universe');
+
+    await expect(page.getByText('1 memory stored and 0 topics found')).toBeVisible();
+    await expect(page.getByText('No memories yet. Record one to start your map.')).toHaveCount(0);
+  });
+
   test('a signed-in user with no data sees an empty map, not an error or the sample', async ({ page }) => {
+    // A server from before memory_count/topic_count: the old text.
     await mockProvisionApi(page, { body: EMPTY_UNIVERSE, status: 200 });
 
     await primeSignedInSession(page, '/universe');
