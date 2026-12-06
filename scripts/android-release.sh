@@ -110,6 +110,11 @@ app_version="$(npx expo config --json | node -e 'process.stdout.write(JSON.parse
 version_code="${ANDROID_VERSION_CODE:-1}"
 echo "android-release: $variant $mode, version $app_version ($version_code)"
 
+# EXPO_PUBLIC_* values are inlined when Metro transforms each file, and Metro's
+# transform cache does not notice when they change. Without this, a release built
+# after a local or test run carries that run's backend URLs.
+rm -rf "$(node -p 'require("os").tmpdir()')/metro-cache"
+
 npx expo prebuild --platform android --clean --no-install
 
 if [[ "$mode" == apk ]]; then
@@ -142,6 +147,20 @@ else
   actual="$("${jdk_bin}keytool" -printcert -jarfile "$built" | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | tr -d ':' | tr 'A-F' 'a-f')"
 fi
 [[ "$actual" == "$expected" ]] || die "$built is signed by $actual, not the upload key $expected"
+
+# --- verify the bundle talks to the configured backend --------------------------
+bundle_entry='assets/index.android.bundle'
+[[ "$mode" == aab ]] && bundle_entry='base/assets/index.android.bundle'
+# Extracted to a file first: piping unzip into grep -q fails under pipefail
+# when grep exits early.
+bundle_copy="$(mktemp)"
+trap 'rm -f "$bundle_copy"' EXIT
+unzip -p "$built" "$bundle_entry" > "$bundle_copy"
+for url_var in EXPO_PUBLIC_SUPABASE_URL EXPO_PUBLIC_INGEST_API_URL EXPO_PUBLIC_PROVISION_API_URL; do
+  host="$(node -p 'new URL(process.argv[1]).host' "${!url_var}")"
+  grep -qaF "$host" "$bundle_copy" \
+    || die "the JS bundle in $built does not contain $url_var's host $host; it was built with other values."
+done
 
 # --- publish locally ---------------------------------------------------------
 mkdir -p "$out_dir"
