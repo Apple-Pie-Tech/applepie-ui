@@ -64,7 +64,17 @@ test.describe('map states', () => {
     }
   });
 
+  test('an empty map shows how many memories and topics are stored', async ({ page }) => {
+    await mockProvisionApi(page, { body: { ...EMPTY_UNIVERSE, memory_count: 1, topic_count: 0 }, status: 200 });
+
+    await primeSignedInSession(page, '/universe');
+
+    await expect(page.getByText('1 memory stored and 0 topics found')).toBeVisible();
+    await expect(page.getByText('No memories yet. Record one to start your map.')).toHaveCount(0);
+  });
+
   test('a signed-in user with no data sees an empty map, not an error or the sample', async ({ page }) => {
+    // A server from before memory_count/topic_count: the old text.
     await mockProvisionApi(page, { body: EMPTY_UNIVERSE, status: 200 });
 
     await primeSignedInSession(page, '/universe');
@@ -114,6 +124,43 @@ test.describe('map states', () => {
 
     await expect(page).toHaveURL(/\/auth\?/);
     await expect(page.getByText('Sign in to see your universe')).toBeVisible();
+  });
+
+  test('returning to the map reloads it, keeping the old map on screen until the new one arrives', async ({ page }) => {
+    const reply: UniverseReply = { body: USER_UNIVERSE, status: 200 };
+    const requests = await mockProvisionApi(page, reply);
+
+    await primeSignedInSession(page, '/universe');
+    await expectTopicSearchable(page, 'Kyoto');
+    const loadsBefore = requests.filter((request) => request.path === '/universe').length;
+
+    // A memory recorded meanwhile gave the user a new topic.
+    reply.body = {
+      edges: [],
+      points: [...USER_UNIVERSE.points, { id: 'point-garden-1', is_central: true, is_synthetic: false, label: 'Garden' }],
+    };
+    await page.getByRole('tab', { name: 'Account' }).click();
+    await page.getByRole('tab', { name: 'Universe' }).click();
+
+    await expectTopicSearchable(page, 'Garden');
+    expect(requests.filter((request) => request.path === '/universe').length).toBe(loadsBefore + 1);
+  });
+
+  test('a failed reload on return keeps the map that is already on screen', async ({ page }) => {
+    const reply: UniverseReply = { body: USER_UNIVERSE, status: 200 };
+    await mockProvisionApi(page, reply);
+
+    await primeSignedInSession(page, '/universe');
+    await expectTopicSearchable(page, 'Kyoto');
+
+    reply.status = 500;
+    reply.body = { detail: 'Mocked outage' };
+    await page.getByRole('tab', { name: 'Account' }).click();
+    await page.getByRole('tab', { name: 'Universe' }).click();
+
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByText(/Couldn’t load your universe/)).toHaveCount(0);
+    await expectTopicSearchable(page, 'Kyoto');
   });
 
   test('signing out discards the user map and shows the sample map again', async ({ page }) => {
@@ -175,6 +222,7 @@ async function mockProvisionApi(page: Page, universe: UniverseReply) {
     await respond(route);
   };
 
+  // Read per request, so a test can change the reply mid-test.
   await page.route('**/universe', record((route) => fulfillJson(route, universe.status, universe.body)));
   await page.route('**/podcasts', record((route) => fulfillJson(route, 200, [])));
   await page.route('**/podcasts/*', record((route) => fulfillJson(route, 404, { detail: 'Not found' })));

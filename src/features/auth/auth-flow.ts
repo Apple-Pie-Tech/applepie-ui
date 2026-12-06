@@ -29,8 +29,9 @@ export function buildUniverseReturnPath({
 }
 
 // `/` is the public landing page, so a sign-in with no usable returnTo falls
-// back to the universe rather than bouncing the user out of the app.
-const DEFAULT_RETURN_TO = '/universe';
+// back to the record screen, where the app opens, rather than bouncing the
+// user out of the app.
+const DEFAULT_RETURN_TO = '/record';
 
 export function normalizeReturnTo(value: string | string[] | undefined): string {
   const route = readSearchParam(value)?.trim();

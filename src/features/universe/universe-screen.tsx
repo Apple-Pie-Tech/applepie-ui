@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { usePreviousPathname } from '@/components/previous-pathname';
 import { BottomTabInset, MaxContentWidth } from '@/constants/theme';
 import {
   buildAuthHref,
@@ -27,6 +28,7 @@ import {
 import { discardRejectedSession } from '@/features/auth/access-token';
 import { useAuth } from '@/features/auth/auth-state';
 import { useRecording } from '@/features/recording/recording-state';
+import { podcastsAvailable } from '@/lib/revenuecat';
 import {
   createPodcast,
   fetchPodcastDetail,
@@ -45,7 +47,8 @@ import {
   universeData,
   UniverseCategory,
 } from './universe-data';
-import { isEmptyLoadedMap, isSampleMap, MapState, toFailedMapState } from './universe-state';
+import { shouldPlayMicFade, type UniverseMode } from './mic-transition';
+import { emptyMapMessage, isEmptyLoadedMap, isSampleMap, MapState, toFailedMapState } from './universe-state';
 
 type Camera = {
   x: number;
@@ -68,7 +71,6 @@ type GenerationAction = {
   pick: boolean;
 };
 
-type UniverseMode = 'universe' | 'record';
 
 const INITIAL_SCALE = 0.72;
 const MIN_SCALE = 0.54;
@@ -339,7 +341,9 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const params = useLocalSearchParams<{ menu?: string | string[]; topicId?: string | string[] }>();
-  const { entitlementStatus, isAuthenticated, isBillingReady, isSessionResolved, user } = useAuth();
+  const { isAuthenticated, isSessionResolved, user } = useAuth();
+  // Fixed for the session: false on native store builds, true on web.
+  const showPodcasts = podcastsAvailable();
   const userId = user?.id ?? null;
   const recording = useRecording();
   const webDockBottomOffset = Math.max(insets.bottom + 12, 22);
@@ -357,6 +361,8 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
   const [showHint, setShowHint] = useState(true);
   const [mapState, setMapState] = useState<MapState>({ kind: 'loading' });
   const mapRequestIdRef = useRef(0);
+  const mapStateRef = useRef(mapState);
+  mapStateRef.current = mapState;
   const reauthPendingRef = useRef(false);
   const [podcastHydrationError, setPodcastHydrationError] = useState<string | null>(null);
   const [podcastJobsByLabel, setPodcastJobsByLabel] = useState<Record<string, ProvisionPodcastDetail>>({});
@@ -367,7 +373,10 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
   const layoutRef = useRef(layout);
   const animationRef = useRef<number | null>(null);
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const morphProgress = useRef(new Animated.Value(mode === 'record' ? 0 : 1)).current;
+  // 0 is the map, 1 the record screen's mic. The map screen starts on the mic
+  // and fades it out only when the user arrives from the record screen.
+  const playsMicFade = shouldPlayMicFade(mode, usePreviousPathname());
+  const morphProgress = useRef(new Animated.Value(playsMicFade ? 1 : 0)).current;
   const pathname = usePathname();
   const isOnRoute =
     (mode === 'record' && pathname === '/record') || (mode === 'universe' && pathname === '/universe');
@@ -430,6 +439,12 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
       return;
     }
 
+    if (!isRecordMode && !playsMicFade) {
+      morphProgress.stopAnimation();
+      morphProgress.setValue(0);
+      return;
+    }
+
     morphProgress.setValue(isRecordMode ? 0 : 1);
 
     const handle = requestAnimationFrame(() => {
@@ -442,7 +457,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
     });
 
     return () => cancelAnimationFrame(handle);
-  }, [isOnRoute, isRecordMode, morphProgress]);
+  }, [isOnRoute, isRecordMode, morphProgress, playsMicFade]);
 
   useEffect(() => {
     if (!isRecordMode) {
@@ -458,8 +473,10 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
   // Puts the map that belongs to `next` into the shared universe data, then
   // redraws. Loading leaves the data alone and draws nothing over it (see
   // isMapDrawn), so a refresh never flashes the sample or an empty map.
+  // `keepView` (a quiet refresh) leaves the selection, open menu and camera as
+  // they are, so a topic the user is looking at stays open.
   const showMapState = useCallback(
-    (next: MapState) => {
+    (next: MapState, { keepView = false }: { keepView?: boolean } = {}) => {
       if (next.kind === 'signed-out') {
         showSampleUniverseData();
       } else if (next.kind === 'loaded') {
@@ -470,6 +487,10 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
 
       setMapState(next);
       setDataVersion((current) => current + 1);
+      if (keepView) {
+        return;
+      }
+
       setSelected(null);
       setMenuOpen(false);
 
@@ -480,15 +501,20 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
     [setCameraState],
   );
 
-  const loadUniverse = useCallback(async () => {
+  // `quiet` refreshes a map that is already on screen: it stays drawn while the
+  // request runs, and a failed refresh leaves it there instead of an error.
+  const loadUniverse = useCallback(async ({ quiet = false }: { quiet?: boolean } = {}) => {
     const requestId = mapRequestIdRef.current + 1;
     mapRequestIdRef.current = requestId;
-    showMapState({ kind: 'loading' });
+    const keepsMapOnFailure = quiet && mapStateRef.current.kind === 'loaded';
+    if (!keepsMapOnFailure) {
+      showMapState({ kind: 'loading' });
+    }
 
     try {
       const response = await fetchUniverse();
       if (mapRequestIdRef.current === requestId) {
-        showMapState({ kind: 'loaded', universe: response });
+        showMapState({ kind: 'loaded', universe: response }, { keepView: keepsMapOnFailure });
       }
     } catch (error) {
       if (mapRequestIdRef.current !== requestId) {
@@ -510,7 +536,9 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
         return;
       }
 
-      showMapState(toFailedMapState(error));
+      if (!keepsMapOnFailure) {
+        showMapState(toFailedMapState(error));
+      }
     }
   }, [showMapState]);
 
@@ -540,6 +568,21 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
     void loadUniverse();
   }, [isRecordMode, isSessionResolved, loadUniverse, router, showMapState, userId]);
 
+  // Tabs stay mounted, so the map is otherwise loaded only once per sign-in.
+  // Arriving on it again (from the record screen or anywhere else) refreshes
+  // it, so memories recorded meanwhile show up. The first arrival is left to
+  // the load above.
+  const wasOnRouteRef = useRef(isOnRoute);
+  useEffect(() => {
+    const arrived = isOnRoute && !wasOnRouteRef.current;
+    wasOnRouteRef.current = isOnRoute;
+    if (!arrived || isRecordMode || !isSessionResolved || !userId) {
+      return;
+    }
+
+    void loadUniverse({ quiet: true });
+  }, [isOnRoute, isRecordMode, isSessionResolved, loadUniverse, userId]);
+
   useEffect(() => {
     // Podcasts belong to one user: a sign-out or user change discards them,
     // and nothing is fetched without a token.
@@ -547,7 +590,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
     setPodcastErrorsByLabel({});
     setPodcastHydrationError(null);
 
-    if (!userId) {
+    if (!userId || !showPodcasts) {
       return;
     }
 
@@ -592,7 +635,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [showPodcasts, userId]);
 
   useEffect(() => {
     const activeJobs = Object.values(podcastJobsByLabel).filter(
@@ -704,22 +747,9 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
       return;
     }
 
-    if (!isBillingReady) {
-      setPodcastErrorsByLabel((current) => ({
-        ...current,
-        [selectedLabel]: 'Checking your subscription…',
-      }));
-      return;
-    }
-
-    if (entitlementStatus !== 'entitled') {
-      setPodcastErrorsByLabel((current) => ({
-        ...current,
-        [selectedLabel]: 'Podcast generation requires an active subscription.',
-      }));
-      return;
-    }
-
+    // No client-side entitlement check: POST /podcasts is the gate. It
+    // accepts allow-listed and RevenueCat-entitled users and answers 403 to
+    // everyone else, which createPodcast turns into a readable message.
     setPodcastPendingLabel(selectedLabel);
     setPodcastErrorsByLabel((current) => {
       const next = { ...current };
@@ -759,7 +789,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
     } finally {
       setPodcastPendingLabel((current) => (current === selectedLabel ? null : current));
     }
-  }, [entitlementStatus, isAuthenticated, isBillingReady, router, selected, selectedLabel]);
+  }, [isAuthenticated, router, selected, selectedLabel]);
 
   const activeTopics = useMemo(() => {
     void dataVersion;
@@ -965,7 +995,8 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
 
     if (topic) {
       openSelected({ kind: 'topic', id: topic.id, node: topic });
-      setMenuOpen(pendingMenu === 'generate');
+      // A `?menu=generate` link opens only the topic while podcasts are hidden.
+      setMenuOpen(showPodcasts && pendingMenu === 'generate');
     }
 
     router.replace('/universe' as Href);
@@ -979,6 +1010,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
     pendingTopicId,
     isMapDrawn,
     router,
+    showPodcasts,
   ]);
 
   const panState = useRef({
@@ -1028,7 +1060,9 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
             if (hit && !panState.current.didMove) {
               panState.current.longPressed = true;
               setSelected(hit);
-              setMenuOpen(true);
+              // The long-press shortcut to the generate menu is a podcast entry
+              // point; without podcasts it just opens the node.
+              setMenuOpen(showPodcasts);
               setShowHint(false);
             }
           }, 520);
@@ -1128,7 +1162,7 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
         },
         onShouldBlockNativeResponder: () => false,
       }),
-    [hitTest, openSelected, setCameraState],
+    [hitTest, openSelected, setCameraState, showPodcasts],
   );
 
   const topicLabels = useMemo(() => {
@@ -1231,7 +1265,12 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
     return labels;
   }, [activeTopics, camera, dataVersion, isMapDrawn, isRecordMode, layout, queryValue]);
 
-  const hint = camera.scale < 1 ? 'Drag to swim through your life graph' : camera.scale < 2.6 ? 'Tap a glow to enter a topic' : 'Long-press a node to generate';
+  const hint =
+    camera.scale < 1
+      ? 'Drag to swim through your life graph'
+      : camera.scale < 2.6 || !showPodcasts
+        ? 'Tap a glow to enter a topic'
+        : 'Long-press a node to generate';
   const recordTargetPoint = useMemo(() => recordTarget(layout, navigationInset), [layout, navigationInset]);
 
   return (
@@ -1366,9 +1405,9 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
           </View>
         )}
 
-        {!isRecordMode && isEmptyLoadedMap(mapState) && (
+        {!isRecordMode && mapState.kind === 'loaded' && isEmptyLoadedMap(mapState) && (
           <View pointerEvents="none" style={[styles.hint, { bottom: navigationInset + 88 }]}> 
-            <Text style={styles.hintText}>No memories yet. Record one to start your map.</Text>
+            <Text style={styles.hintText}>{emptyMapMessage(mapState.universe)}</Text>
           </View>
         )}
 
@@ -1411,13 +1450,13 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
             setSelected(null);
             setMenuOpen(false);
           }}
-          onGenerate={() => setMenuOpen(true)}
+          onGenerate={showPodcasts ? () => setMenuOpen(true) : undefined}
           onTopicPress={(topic) => selectTopic(topic)}
           selected={selected}
         />
       )}
 
-      {!isRecordMode && selected && menuOpen && (
+      {!isRecordMode && selected && menuOpen && showPodcasts && (
         <ActionMenu
           bottomInset={navigationInset}
           layout={layout}
@@ -2108,7 +2147,8 @@ function NodeSheet({
   bottomInset: number;
   layout: Layout;
   onClose: () => void;
-  onGenerate: () => void;
+  // Absent while podcasts are hidden: the button is their entry point.
+  onGenerate?: () => void;
   onTopicPress: (topic: TopicNode) => void;
   selected: SelectedNode;
 }) {
@@ -2195,12 +2235,14 @@ function NodeSheet({
         </View>
       </ScrollView>
 
-      <View style={styles.sheetActions}>
-        <Pressable onPress={onGenerate} style={({ pressed }) => [styles.generateButton, pressed && styles.pressed]}>
-          <SymbolIcon android="auto_awesome" ios="sparkles" web="auto_awesome" size={15} color={SPACE} />
-          <Text style={styles.generateButtonText}>Generate something</Text>
-        </Pressable>
-      </View>
+      {onGenerate && (
+        <View style={styles.sheetActions}>
+          <Pressable onPress={onGenerate} style={({ pressed }) => [styles.generateButton, pressed && styles.pressed]}>
+            <SymbolIcon android="auto_awesome" ios="sparkles" web="auto_awesome" size={15} color={SPACE} />
+            <Text style={styles.generateButtonText}>Generate something</Text>
+          </Pressable>
+        </View>
+      )}
     </View>
   );
 }

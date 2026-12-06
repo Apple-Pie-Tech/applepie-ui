@@ -5,7 +5,8 @@ import { buildAuthHeaders } from '@/features/auth/access-token';
 
 import { getIngestEndpoint, ingestApiKey } from '@/constants/ingest';
 
-import { createRecordingUploadAudioBody } from './recording-capability';
+import { createRecordingUploadAudio } from './recording-capability';
+import { exceedsUploadLimit, isUploadTooLargeResponse, RecordingTooLargeError } from './recording-limits';
 
 export type IngestResult = {
   audio_url?: string;
@@ -23,6 +24,7 @@ export type RecordingUpload = {
 export async function submitRecordingToIngest(
   recording: RecordingUpload,
   userId: string,
+  maxRecordingSeconds: number,
 ): Promise<IngestResult> {
   const canonicalUserId = userId.trim();
   if (!canonicalUserId) {
@@ -31,7 +33,13 @@ export async function submitRecordingToIngest(
 
   const endpoint = getIngestEndpoint();
   const formData = new FormData();
-  const file = await createRecordingUploadAudioBody(recording.uri);
+  const audio = await createRecordingUploadAudio(recording.uri, `recording-${recording.createdAt}`);
+  // The byte guard: the timer stops recordings at a length that should fit, but
+  // a browser that ignores the requested bitrate, or an encoder that overshoots,
+  // can still produce a file ingest would refuse. Refuse it here, before upload.
+  if (exceedsUploadLimit(audio.size)) {
+    throw new RecordingTooLargeError(maxRecordingSeconds);
+  }
 
   formData.append(
     'metadata',
@@ -41,7 +49,7 @@ export async function submitRecordingToIngest(
       user_id: canonicalUserId,
     }),
   );
-  formData.append('audio', file, getRecordingFilename(recording));
+  formData.append('audio', audio.body, audio.filename);
 
   // Throws AuthSessionMissingError when there is no live session, which
   // recording-state turns into a trip to the sign-in screen. Deliberately
@@ -63,6 +71,9 @@ export async function submitRecordingToIngest(
 
   const payload = await readJson(response);
   if (!response.ok) {
+    if (isUploadTooLargeResponse(response.status, payload?.detail)) {
+      throw new RecordingTooLargeError(maxRecordingSeconds);
+    }
     throw new Error(getErrorMessage(payload, response.status));
   }
 
@@ -72,15 +83,6 @@ export async function submitRecordingToIngest(
     input_id: readRequiredString(payload?.input_id, 'input_id'),
     status: readRequiredString(payload?.status, 'status'),
   };
-}
-
-function getRecordingFilename(recording: RecordingUpload) {
-  const uriTail = recording.uri.split('/').pop()?.split('?')[0]?.trim();
-  if (uriTail) {
-    return decodeURIComponent(uriTail);
-  }
-
-  return `memory-${recording.createdAt}.m4a`;
 }
 
 function toIngestRequestError(error: unknown) {
