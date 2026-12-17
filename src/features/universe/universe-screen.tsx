@@ -747,9 +747,9 @@ export function UniverseScreen({ mode = 'universe' }: { mode?: UniverseMode } = 
       return;
     }
 
-    // No client-side entitlement check: POST /podcasts is the gate. It
-    // accepts allow-listed and RevenueCat-entitled users and answers 403 to
-    // everyone else, which createPodcast turns into a readable message.
+    // No client-side check: POST /podcasts counts each podcast against the
+    // user's quota and answers 429 when it is spent, which createPodcast
+    // turns into a readable message.
     setPodcastPendingLabel(selectedLabel);
     setPodcastErrorsByLabel((current) => {
       const next = { ...current };

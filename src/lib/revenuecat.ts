@@ -33,9 +33,9 @@ const PODCASTS_AVAILABLE_TEST_OVERRIDE_KEY = 'applepie.test.podcastsAvailable';
  * this release, so an installed app has no way to buy `podcast_generation`.
  * RevenueCat is not configured either, so the app needs no RevenueCat key.
  *
- * Web: true. `POST /podcasts` is the real gate: it accepts allow-listed users
- * and RevenueCat-entitled users and answers 403 to everyone else, so the web
- * app shows the entry points and lets the server decide.
+ * Web: true. Podcasts are part of the free tier, and `POST /podcasts` enforces
+ * the user's quota, so the web app shows the entry points and lets the server
+ * decide.
  *
  * Dev web only, for the browser suite: `localStorage['applepie.test.podcastsAvailable'] = 'false'`
  * renders the native store behaviour in a browser.

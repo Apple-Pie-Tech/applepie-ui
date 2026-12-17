@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import { buildAuthHeaders } from '@/features/auth/access-token';
 
 import { getIngestEndpoint, ingestApiKey } from '@/constants/ingest';
+import { recordingQuotaMessage } from '@/lib/quota-messages';
 
 import { createRecordingUploadAudio } from './recording-capability';
 import { exceedsUploadLimit, isUploadTooLargeResponse, RecordingTooLargeError } from './recording-limits';
@@ -74,7 +75,7 @@ export async function submitRecordingToIngest(
     if (isUploadTooLargeResponse(response.status, payload?.detail)) {
       throw new RecordingTooLargeError(maxRecordingSeconds);
     }
-    throw new Error(getErrorMessage(payload, response.status));
+    throw new Error(recordingQuotaMessage(payload?.detail) ?? getErrorMessage(payload, response.status));
   }
 
   return {
