@@ -7,6 +7,7 @@ import {
 } from '@/features/auth/access-token';
 
 import { getProvisionEndpoint, provisionApiKey } from '@/constants/provision';
+import { quotaMessage } from '@/lib/quota-messages';
 
 export type ProvisionUniversePoint = {
   audio_url?: string;
@@ -225,18 +226,11 @@ function parseJsonValue(text: string): unknown {
   }
 }
 
-// Error codes POST /podcasts answers with from its entitlement gate
-// (data-provision-api app/main.py require_podcast_entitlement).
-const PROVISION_ERROR_MESSAGES: Record<string, string> = {
-  entitlement_unavailable: 'Podcast access could not be checked right now. Try again in a minute.',
-  podcast_entitlement_required: 'Podcasts are not available for your account yet.',
-};
-
 function getErrorMessage(payload: unknown, statusCode: number) {
   if (isRecord(payload)) {
     const detail = payload.detail;
     if (typeof detail === 'string' && detail.trim()) {
-      return PROVISION_ERROR_MESSAGES[detail.trim()] ?? detail.trim();
+      return quotaMessage(detail.trim()) ?? detail.trim();
     }
   }
 

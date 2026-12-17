@@ -55,7 +55,7 @@ const INGEST_REQUEST_PATTERN = /\[requestfailed\] POST .*\/ingest\b/i;
 const STATUS_413_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 413/i;
 const LIMIT_SECONDS = maxRecordingSecondsFor(SPEECH_BITS_PER_SECOND);
 const LIMIT_MESSAGE = recordingLimitMessage(LIMIT_SECONDS);
-const FORBIDDEN_403_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 403/i;
+const QUOTA_429_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 429/i;
 const OUTAGE_503_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 503/i;
 const UNMATCHED_404_PATTERN = /\[console\.error\] Failed to load resource: the server responded with a status of 404/i;
 
@@ -389,13 +389,13 @@ test.describe('podcast entry points', () => {
     await finalizeDiagnostics({ failOnDiagnostics: true });
   });
 
-  test('podcasts shown on web: the server decides, and its 403 reads clearly', async ({ page }, testInfo) => {
+  test('podcasts shown on web: the server decides, and a spent quota reads clearly', async ({ page }, testInfo) => {
     const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
-    // No client entitlement: on web the app no longer refuses on its own, so
-    // an allow-listed user can generate and anyone else sees the server's 403.
+    // No client entitlement: on web the app does not refuse on its own. The
+    // server counts podcasts and answers 429 once the quota is spent.
     await primeSignedInSession(page, '/universe');
     const provisionApi = await mockProvisionApi(page, {
-      createSequence: [{ body: { detail: 'podcast_entitlement_required' }, status: 403 }],
+      createSequence: [{ body: { detail: 'podcasts_quota_day' }, status: 429 }],
       initialPodcasts: [],
       universeResponse: LIVE_UNIVERSE_RESPONSE,
     });
@@ -407,12 +407,14 @@ test.describe('podcast entry points', () => {
     await page.getByText('Generate something').click();
     await clickGenerationAction(page, 'Podcast episode');
 
-    await expect(page.getByText('Podcasts are not available for your account yet.')).toBeVisible();
+    await expect(
+      page.getByText("You've reached today's limit for podcasts. It resets at midnight UTC."),
+    ).toBeVisible();
     expect(provisionApi.createCalls).toBe(1);
 
     await finalizeDiagnostics({
-      allowedDiagnostics: [FORBIDDEN_403_PATTERN],
-      requiredDiagnostics: [FORBIDDEN_403_PATTERN],
+      allowedDiagnostics: [QUOTA_429_PATTERN],
+      requiredDiagnostics: [QUOTA_429_PATTERN],
     });
   });
 });
@@ -899,6 +901,46 @@ test.describe('browser-safe record route parity', () => {
     await finalizeDiagnostics({
       allowedDiagnostics: [STATUS_413_PATTERN],
       requiredDiagnostics: [STATUS_413_PATTERN],
+    });
+  });
+
+  test('a recording refused by the daily quota explains itself and can be sent again', async ({ page }, testInfo) => {
+    const finalizeDiagnostics = captureBrowserDiagnostics(page, testInfo);
+    await mockBrowserRecording(page);
+    await primeSignedInSession(page, '/record');
+    await mockProvisionApi(page, {
+      initialPodcasts: [],
+      universeResponse: LIVE_UNIVERSE_RESPONSE,
+    });
+    const ingest = await mockIngestApi(page);
+    let refusals = 0;
+    // Registered last, so it runs first: refuse once, then let the mock answer.
+    await page.route('**/ingest', async (route) => {
+      if (refusals > 0) {
+        await route.fallback();
+        return;
+      }
+      refusals += 1;
+      await fulfillJson(route, 429, { detail: 'memories_quota_day' });
+    });
+
+    await page.getByLabel('Start recording').click();
+    await expect(page.getByLabel('Send recording')).toBeEnabled({ timeout: 10_000 });
+    await page.getByLabel('Send recording').click();
+
+    await expect(
+      page.getByText(
+        "You've reached today's limit for memories. It resets at midnight UTC. Keep the app open to send this then.",
+      ).first(),
+    ).toBeVisible({ timeout: 10_000 });
+
+    await page.getByLabel('Retry send').click();
+    await expect(page.getByText('Saved').first()).toBeVisible({ timeout: 10_000 });
+    expect(ingest.calls).toBe(1);
+
+    await finalizeDiagnostics({
+      allowedDiagnostics: [QUOTA_429_PATTERN],
+      requiredDiagnostics: [QUOTA_429_PATTERN],
     });
   });
 
