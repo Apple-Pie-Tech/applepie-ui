@@ -1,6 +1,7 @@
 import React from 'react';
 
 import AppTabs from '@/components/app-tabs';
+import { PreviousPathnameProvider } from '@/components/previous-pathname';
 
 /**
  * The universe is the anchor of the tab group. Without this, the anchor falls
@@ -14,5 +15,9 @@ export const unstable_settings = {
 };
 
 export default function TabsLayout() {
-  return <AppTabs />;
+  return (
+    <PreviousPathnameProvider>
+      <AppTabs />
+    </PreviousPathnameProvider>
+  );
 }

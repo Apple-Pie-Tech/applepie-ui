@@ -6,12 +6,15 @@
     "start": "expo start",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo run:android",
+    "android:dev": "APP_VARIANT=dev expo prebuild --platform android --clean && APP_VARIANT=dev node --env-file=.env.dev node_modules/expo/bin/cli run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
+    "test:unit": "node --test 'src/**/*.test.ts'",
     "export:web": "expo export --platform web",
-    "test:playwright-ui": "playwright test"
+    "test:playwright-ui": "playwright test",
+    "android:release": "scripts/android-release.sh"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
@@ -30,6 +33,7 @@
     "expo-image": "~55.0.10",
     "expo-linking": "~55.0.15",
     "expo-router": "~55.0.14",
+    "expo-secure-store": "~55.0.18",
     "expo-splash-screen": "~55.0.21",
     "expo-status-bar": "~55.0.6",
     "expo-symbols": "~55.0.8",

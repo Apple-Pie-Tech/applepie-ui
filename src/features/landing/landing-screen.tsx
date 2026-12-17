@@ -56,10 +56,10 @@ export function LandingScreen() {
 
           <View style={styles.actions}>
             {isAuthenticated ? (
-              <LandingLink href={'/universe' as Href} label={LANDING_OPEN_APP} primary />
+              <LandingLink href={'/record' as Href} label={LANDING_OPEN_APP} primary />
             ) : (
               <>
-                <LandingLink href={'/auth?returnTo=%2Funiverse' as Href} label={LANDING_SIGN_IN} primary />
+                <LandingLink href={'/auth?returnTo=%2Frecord' as Href} label={LANDING_SIGN_IN} primary />
                 <LandingLink href={'/universe' as Href} label={LANDING_EXPLORE} />
               </>
             )}

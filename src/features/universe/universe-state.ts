@@ -24,6 +24,29 @@ export function isEmptyLoadedMap(state: MapState) {
   return state.kind === 'loaded' && state.universe.points.length === 0;
 }
 
+export const LEGACY_EMPTY_MAP_MESSAGE = 'No memories yet. Record one to start your map.';
+
+/** "3 memories stored and 1 topic found". */
+export function storedCountsMessage(memoryCount: number, topicCount: number) {
+  const memories = `${memoryCount} ${memoryCount === 1 ? 'memory' : 'memories'} stored`;
+  const topics = `${topicCount} ${topicCount === 1 ? 'topic' : 'topics'} found`;
+  return `${memories} and ${topics}`;
+}
+
+/**
+ * The text over a loaded map with no points. A memory that is stored but not
+ * yet assigned to a topic counts here, so the user sees it arrived. A server
+ * from before memory_count/topic_count gets the old text.
+ */
+export function emptyMapMessage(universe: ProvisionUniverseResponse) {
+  const { memory_count: memoryCount, topic_count: topicCount } = universe;
+  if (memoryCount === undefined || topicCount === undefined) {
+    return LEGACY_EMPTY_MAP_MESSAGE;
+  }
+
+  return storedCountsMessage(memoryCount, topicCount);
+}
+
 export function toFailedMapState(error: unknown): MapState {
   const reason = error instanceof Error && error.message.trim() ? error.message.trim().replace(/\.$/, '') : null;
 

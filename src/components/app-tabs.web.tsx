@@ -12,6 +12,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { RecordingTimer, type RecordingTimerStyles } from '@/components/recording-timer';
 import { Fonts } from '@/constants/theme';
 import { buildAuthHref } from '@/features/auth/auth-flow';
 import { useAuth } from '@/features/auth/auth-state';
@@ -201,8 +202,7 @@ function TabPill({ accessibilityLabel, icon, isFocused, ...rest }: TabPillProps)
 function RecordingControls() {
   const router = useRouter();
   const { isAuthenticated } = useAuth();
-  const { cancel, elapsedSeconds, ingestError, lastRecording, pause, resume, send, start, status, statusLabel } =
-    useRecording();
+  const { cancel, lastRecording, limitReached, pause, resume, send, start, status } = useRecording();
   const pulse = useRef(new Animated.Value(0)).current;
   const isRecording = status === 'recording';
   const isPaused = status === 'paused';
@@ -281,17 +281,10 @@ function RecordingControls() {
         onPress={cancel}
       />
       <WaveStrip pulse={pulse} recording={isRecording} />
-      <View style={styles.timerStack}>
-        <Text style={styles.timer}>{formatElapsed(elapsedSeconds)}</Text>
-        {statusLabel ? <Text style={[styles.timerStatus, hasError && styles.timerStatusError]}>{statusLabel}</Text> : null}
-        {hasError && ingestError ? (
-          <Text numberOfLines={3} style={styles.timerErrorDetail}>
-            {ingestError}
-          </Text>
-        ) : null}
-      </View>
+      <RecordingTimer styles={timerStyles} />
       <RoundButton
         accessibilityLabel={primaryLabel}
+        disabled={limitReached}
         icon={primaryIcon}
         onPress={togglePrimary}
         primary
@@ -387,12 +380,6 @@ function RoundButton({
       />
     </Pressable>
   );
-}
-
-function formatElapsed(totalSeconds: number) {
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
 const styles = StyleSheet.create({
@@ -571,3 +558,11 @@ const styles = StyleSheet.create({
     width: 84,
   },
 });
+
+const timerStyles: RecordingTimerStyles = {
+  detail: styles.timerErrorDetail,
+  stack: styles.timerStack,
+  status: styles.timerStatus,
+  statusError: styles.timerStatusError,
+  timer: styles.timer,
+};

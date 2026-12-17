@@ -22,12 +22,49 @@ let configured = false;
 let currentAppUserId: string | null = null;
 let purchasesModulePromise: Promise<typeof import('react-native-purchases').default> | null = null;
 
+const PODCASTS_AVAILABLE_TEST_OVERRIDE_KEY = 'applepie.test.podcastsAvailable';
+
+/**
+ * The one switch for every podcast entry point: the generate button and menu,
+ * the long-press shortcut, the `?menu=generate` deep link, the podcast list
+ * fetch and the podcast sign-in copy all read it.
+ *
+ * Native store builds: false. Subscriptions and the paywall are out of scope for
+ * this release, so an installed app has no way to buy `podcast_generation`.
+ * RevenueCat is not configured either, so the app needs no RevenueCat key.
+ *
+ * Web: true. `POST /podcasts` is the real gate: it accepts allow-listed users
+ * and RevenueCat-entitled users and answers 403 to everyone else, so the web
+ * app shows the entry points and lets the server decide.
+ *
+ * Dev web only, for the browser suite: `localStorage['applepie.test.podcastsAvailable'] = 'false'`
+ * renders the native store behaviour in a browser.
+ */
+export function podcastsAvailable(): boolean {
+  if (Platform.OS !== 'web') {
+    return false;
+  }
+
+  return !isPodcastsHiddenByWebTestOverride();
+}
+
 export async function initializeRevenueCat(appUserId: string | null = null): Promise<RevenueCatBootstrapState> {
   if (Platform.OS === 'web') {
     return {
       appUserId,
       configured: false,
       platform: 'web',
+    };
+  }
+
+  // Nothing in the app can use an entitlement while podcasts are hidden, so
+  // RevenueCat stays unconfigured and its API key is never read: a store build
+  // without EXPO_PUBLIC_REVENUECAT_*_API_KEY must not crash.
+  if (!podcastsAvailable()) {
+    return {
+      appUserId,
+      configured: false,
+      platform: Platform.OS as RevenueCatBootstrapState['platform'],
     };
   }
 
@@ -77,7 +114,7 @@ export async function syncRevenueCatCustomerInfo(appUserId: string | null = null
 export async function addRevenueCatCustomerInfoUpdateListener(
   listener: CustomerInfoUpdateListener,
 ): Promise<() => void> {
-  if (Platform.OS === 'web') {
+  if (Platform.OS === 'web' || !podcastsAvailable()) {
     return () => {};
   }
 
@@ -157,6 +194,20 @@ function getWebCustomerInfoOverride(): CustomerInfo | null {
     } as CustomerInfo;
   } catch {
     return null;
+  }
+}
+
+function isPodcastsHiddenByWebTestOverride(): boolean {
+  // Same __DEV__ guard as the entitlement override below: production web
+  // builds ignore it.
+  if (!__DEV__ || typeof window === 'undefined') {
+    return false;
+  }
+
+  try {
+    return window.localStorage.getItem(PODCASTS_AVAILABLE_TEST_OVERRIDE_KEY) === 'false';
+  } catch {
+    return false;
   }
 }
 

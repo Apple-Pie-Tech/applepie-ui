@@ -2,6 +2,8 @@ import { AudioModule, setAudioModeAsync } from 'expo-audio';
 import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
 
+import { audioUploadFormatFor } from './audio-upload-format';
+
 export type RecordingCapabilityDecision =
   | {
       kind: 'supported';
@@ -135,9 +137,28 @@ export function getFinalizedRecordingUri(uri: string | null) {
   throw new Error('Recording file unavailable');
 }
 
-export async function createRecordingUploadAudioBody(uri: string) {
+export type RecordingUploadAudio = {
+  /** What FormData receives; on native a file-backed part expo/fetch reads with `bytes()`. */
+  body: Blob;
+  filename: string;
+  size: number;
+};
+
+/**
+ * The recording as a multipart part, labelled from the recording itself (see
+ * audio-upload-format) rather than from the platform's MIME table.
+ */
+export async function createRecordingUploadAudio(uri: string, baseName: string): Promise<RecordingUploadAudio> {
   if (Platform.OS !== 'web') {
-    return new File(uri);
+    const file = new File(uri);
+    // The extension follows the recording preset (`.m4a` for AAC in MP4).
+    const format = audioUploadFormatFor(uri);
+    const filename = `${baseName}${format.extension}`;
+    // A plain object, not the File: File.type comes from Android's MimeTypeMap,
+    // which calls .m4a "audio/mpeg". expo/fetch's FormData takes any object with
+    // bytes(), and reads the part's filename and Content-Type from name and type.
+    const part = { bytes: () => file.bytes(), name: filename, size: file.size, type: format.contentType };
+    return { body: part as unknown as Blob, filename, size: file.size };
   }
 
   const browserCapability = getBrowserRecordingCapability();
@@ -150,7 +171,12 @@ export async function createRecordingUploadAudioBody(uri: string) {
     throw unsupportedError('Recorded audio could not be read in this browser.');
   }
 
-  return response.blob();
+  const recorded = await response.blob();
+  // The blob URL has no extension; the blob carries the MediaRecorder's actual
+  // type, e.g. "audio/webm;codecs=opus" in Chrome or "audio/mp4" in Safari.
+  const format = audioUploadFormatFor(recorded.type);
+  const body = new Blob([recorded], { type: format.contentType });
+  return { body, filename: `${baseName}${format.extension}`, size: body.size };
 }
 
 function getBrowserRecordingCapability(): RecordingCapabilityDecision {

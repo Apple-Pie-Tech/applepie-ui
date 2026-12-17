@@ -23,7 +23,11 @@ export type ProvisionUniverseEdge = {
 
 export type ProvisionUniverseResponse = {
   edges: ProvisionUniverseEdge[];
+  /** Distinct memories stored, including ones not yet in a topic. Absent from older servers. */
+  memory_count?: number;
   points: ProvisionUniversePoint[];
+  /** Absent from older servers. */
+  topic_count?: number;
 };
 
 export type ProvisionPodcastStatus = 'pending' | 'running' | 'completed' | 'failed';
@@ -80,6 +84,8 @@ export async function fetchUniverse(): Promise<ProvisionUniverseResponse> {
       is_synthetic: readOptionalBoolean(item.is_synthetic),
       label: readRequiredString(item.label, 'label'),
     })),
+    memory_count: readOptionalCount(payload.memory_count),
+    topic_count: readOptionalCount(payload.topic_count),
   };
 }
 
@@ -219,11 +225,18 @@ function parseJsonValue(text: string): unknown {
   }
 }
 
+// Error codes POST /podcasts answers with from its entitlement gate
+// (data-provision-api app/main.py require_podcast_entitlement).
+const PROVISION_ERROR_MESSAGES: Record<string, string> = {
+  entitlement_unavailable: 'Podcast access could not be checked right now. Try again in a minute.',
+  podcast_entitlement_required: 'Podcasts are not available for your account yet.',
+};
+
 function getErrorMessage(payload: unknown, statusCode: number) {
   if (isRecord(payload)) {
     const detail = payload.detail;
     if (typeof detail === 'string' && detail.trim()) {
-      return detail.trim();
+      return PROVISION_ERROR_MESSAGES[detail.trim()] ?? detail.trim();
     }
   }
 
@@ -288,6 +301,10 @@ function readRequiredString(value: unknown, fieldName: string) {
 
 function readOptionalString(value: unknown) {
   return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+function readOptionalCount(value: unknown) {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
 }
 
 function readOptionalBoolean(value: unknown) {
