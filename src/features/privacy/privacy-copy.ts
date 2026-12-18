@@ -5,14 +5,11 @@
  * to each section. Change the copy when the system changes.
  */
 
-/**
- * Placeholder until the owner confirms the address that handles deletion
- * requests. It is the only contact the policy names.
- */
+/** Handles deletion requests; it is the only contact the policy names. */
 export const PRIVACY_CONTACT_EMAIL = 'privacy@trigub.tech';
 
 export const PRIVACY_TITLE = 'Privacy policy';
-export const PRIVACY_UPDATED = 'Last updated 4 December 2026';
+export const PRIVACY_UPDATED = 'Last updated 18 December 2026';
 export const PRIVACY_LINK_LABEL = 'Privacy policy';
 
 export type PrivacySection = {
@@ -42,6 +39,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
       'The voice recordings you make in the app, and the transcripts made from them.',
       'Your memory map: the transcripts split into passages, their embeddings (numbers that describe their meaning), and the topic names and descriptions generated from them.',
       'Podcast episodes you generate, where available: the topic, the script, the audio and the cover image.',
+      'How much you use each feature: daily and monthly counts of your recordings, recorded minutes and podcasts, used to apply usage limits.',
       'We do not show ads and do not sell your data.',
     ],
   },
@@ -55,12 +53,16 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     ],
   },
   {
-    /** infrastructure/aws/storage.tf (30-day noncurrent versions), variables.tf (7-day logs). */
+    /**
+   * infrastructure/aws/storage.tf (30-day noncurrent versions), variables.tf (7-day logs),
+   * usage.tf (counter TTL: 40 days for daily, 400 for monthly).
+   */
     id: 'retention',
     title: 'How long we keep it',
     paragraphs: [
       'We keep your recordings, transcripts, memory map and podcasts until you ask us to delete them.',
       'A recording that is replaced is kept for 30 days in case it needs to be restored. Service logs, which may contain your user id, are deleted after 7 days.',
+      'Daily usage counts are deleted after 40 days and monthly counts after 400 days.',
     ],
   },
   {
@@ -69,7 +71,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
     title: 'Deleting your data',
     paragraphs: [
       `To delete your data, email ${PRIVACY_CONTACT_EMAIL} from the email address you sign in with. Include your user id from the Account screen if you can.`,
-      'We delete your recordings and every stored copy of them, your transcripts, your memory map and your podcasts, and your account if you ask for that too. We confirm by email when it is done.',
+      'We delete your recordings and every stored copy of them, your transcripts, your memory map, your podcasts and your usage counts, and your account if you ask for that too. We confirm by email when it is done.',
     ],
   },
   {
